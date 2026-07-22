@@ -1,0 +1,36 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+.idea/
+.vscode/
+
+# Confidential trusted manuals, templates, and approved facts - never commit.
+private_assets/
+
+# Runtime data: SQLite databases, checkpoints, generated deliverables.
+data/
+outputs/
+*.db
+*.db-wal
+*.db-shm
+
+# Customer/RFP documents, manuals, generated reports, and office exports.
+*.pdf
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.xlsm
+
+# Local API replay/debug scratch files.
+latest-generate-response.*
+replay_response_*.*

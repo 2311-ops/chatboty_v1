@@ -1,0 +1,110 @@
+"""Unit tests for atomic claim classification - the LLM is always mocked."""
+
+from unittest.mock import MagicMock
+
+from app.agent.schemas import AtomicClaim, ClaimClassification
+from app.compliance.classifier import classify_claim
+
+
+def _claim() -> AtomicClaim:
+    return AtomicClaim(claim_id="c1", claim_text="Support MFA", mandatory=True)
+
+
+def _mock_llm(classification: ClaimClassification) -> MagicMock:
+    llm = MagicMock()
+    structured = MagicMock()
+    structured.invoke.return_value = classification
+    llm.with_structured_output.return_value = structured
+    return llm
+
+
+def _classification(**overrides) -> ClaimClassification:
+    data = {
+        "status": "NO",
+        "rationale": "Unsupported.",
+        "supported_capability": None,
+        "missing_elements": [],
+        "implementation_conditions": [],
+        "alternative_solution": None,
+        "evidence_indexes": [],
+        "confidence": 0.5,
+    }
+    data.update(overrides)
+    return ClaimClassification(**data)
+
+
+class TestClassifyClaim:
+    def test_no_evidence_short_circuits_to_no_without_calling_llm(self):
+        llm = MagicMock()
+        result = classify_claim(llm, _claim(), evidence=[])
+        assert result.status == "NO"
+        llm.with_structured_output.assert_not_called()
+
+    def test_yes_with_cited_evidence_is_kept(self, sample_evidence):
+        classification = _classification(
+            status="YES", rationale="Supported.", evidence_indexes=[0], confidence=0.9
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+        assert result.status == "YES"
+        assert result.evidence == [sample_evidence]
+
+    def test_yes_without_cited_evidence_is_downgraded_to_partially(self, sample_evidence):
+        classification = _classification(
+            status="YES", rationale="Supported.", evidence_indexes=[], confidence=0.9
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence], require_evidence_for_yes=True)
+        assert result.status == "PARTIALLY"
+
+    def test_model_failure_falls_back_to_conservative_no(self, sample_evidence):
+        llm = MagicMock()
+        structured = MagicMock()
+        structured.invoke.side_effect = RuntimeError("API error")
+        llm.with_structured_output.return_value = structured
+
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+        assert result.status == "NO"
+        assert result.confidence == 0.0
+
+    def test_evidence_indexes_out_of_range_are_ignored(self, sample_evidence):
+        classification = _classification(
+            status="PARTIALLY", rationale="Partial.", evidence_indexes=[5, -1], confidence=0.5
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+        assert result.evidence == []
+
+    def test_string_and_null_list_fields_are_normalized(self, sample_evidence):
+        classification = _classification(
+            status="NO",
+            rationale="Unsupported.",
+            missing_elements="Missing certificate",
+            implementation_conditions=None,
+            evidence_indexes=[],
+            confidence=0.4,
+        )
+        llm = _mock_llm(classification)
+
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+
+        assert result.missing_elements == ["Missing certificate"]
+        assert result.implementation_conditions == []
+
+    def test_stringified_evidence_indexes_are_normalized(self, sample_evidence):
+        classification = _classification(
+            status="YES",
+            rationale="Supported.",
+            missing_elements="None",
+            implementation_conditions="Normal configuration",
+            evidence_indexes="[0, 2, 4]",
+            confidence=0.8,
+        )
+        llm = _mock_llm(classification)
+
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence], require_evidence_for_yes=True)
+
+        assert result.status == "YES"
+        assert result.evidence == [sample_evidence]
+        assert result.missing_elements == []
+        assert result.implementation_conditions == ["Normal configuration"]

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Symbiot Technical Sales Compliance Agent</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 840px; margin: 40px auto; padding: 0 16px; color: #1a1a1a; }
+  h1 { font-size: 1.4rem; }
+  label { display: block; margin-top: 12px; font-weight: 600; }
+  input, select { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
+  button { margin-top: 20px; padding: 10px 18px; font-size: 1rem; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: 0.7; }
+  #result { margin-top: 24px; padding: 12px; border-radius: 6px; background: #f4f4f4; white-space: pre-wrap; }
+  #summary { margin-top: 16px; padding: 16px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; }
+  #summary h2 { margin: 0 0 10px; font-size: 1.1rem; }
+  #summary h3 { margin: 16px 0 6px; font-size: 0.95rem; }
+  #summary p { margin: 8px 0; line-height: 1.5; }
+  #summary ul { margin: 6px 0 0 20px; padding: 0; }
+  #summary li { margin: 4px 0; }
+  .actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  a.button-link { display: inline-block; margin-top: 8px; }
+</style>
+</head>
+<body>
+<h1>Symbiot Technical Sales Compliance Agent</h1>
+<p>Upload a customer requirements document (PDF, DOCX, or XLSX) to generate a compliance workbook and PDF.</p>
+
+<form id="upload-form">
+  <label>Customer name<input name="customer_name" required /></label>
+  <label>Project name<input name="project_name" required /></label>
+  <label>Tender reference (optional)<input name="tender_reference" /></label>
+  <label>Requirements document<input type="file" name="file" accept=".pdf,.docx,.xlsx" required /></label>
+  <button type="submit">Generate compliance report</button>
+</form>
+
+<div id="result" style="display:none"></div>
+<div id="summary" style="display:none"></div>
+
+<script>
+let lastJobId = null;
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function renderList(items) {
+  if (!items || !items.length) {
+    return "<p>None listed.</p>";
+  }
+  return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
+}
+
+function renderSummary(body) {
+  const s = body.summary;
+  return `
+    <h2>Technical sales summary</h2>
+    <p>${escapeHtml(s.overall_summary)}</p>
+    <h3>Status explanation</h3>
+    <p>${escapeHtml(s.status_explanation)}</p>
+    <h3>Pros</h3>
+    ${renderList(s.pros)}
+    <h3>Cons</h3>
+    ${renderList(s.cons)}
+    <h3>Obstacles</h3>
+    ${renderList(s.obstacles)}
+    <h3>Why items are applicable</h3>
+    ${renderList(s.applicable_reasons)}
+    <h3>Why items are not applicable or not documented</h3>
+    ${renderList(s.non_applicable_reasons)}
+    <h3>Requirement highlights</h3>
+    ${renderList(s.requirement_highlights)}
+    <h3>Recommended next steps</h3>
+    ${renderList(s.sales_next_steps)}
+    <h3>Caveats</h3>
+    ${renderList(s.caveats)}
+  `;
+}
+
+async function summarizeJob(button) {
+  if (!lastJobId) {
+    return;
+  }
+  const summaryEl = document.getElementById("summary");
+  button.disabled = true;
+  button.textContent = "Summarizing...";
+  summaryEl.style.display = "block";
+  summaryEl.textContent = "Generating summary...";
+  try {
+    const response = await fetch(`/api/v1/compliance/${lastJobId}/summary`, { method: "POST" });
+    const body = await response.json();
+    if (!response.ok) {
+      summaryEl.textContent = "Summary error: " + (body.detail || JSON.stringify(body));
+      return;
+    }
+    summaryEl.innerHTML = renderSummary(body);
+  } catch (err) {
+    summaryEl.textContent = "Summary request failed: " + err;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Summarize";
+  }
+}
+
+document.getElementById("upload-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const data = new FormData(form);
+  const resultEl = document.getElementById("result");
+  const summaryEl = document.getElementById("summary");
+  const submitButton = form.querySelector('button[type="submit"]');
+  lastJobId = null;
+  submitButton.disabled = true;
+  submitButton.textContent = "Generating...";
+  resultEl.style.display = "block";
+  summaryEl.style.display = "none";
+  summaryEl.textContent = "";
+  resultEl.textContent = "Processing... this can take a minute or more.";
+
+  try {
+    const response = await fetch("/api/v1/compliance/generate", { method: "POST", body: data });
+    const body = await response.json();
+    if (!response.ok) {
+      resultEl.textContent = "Error: " + (body.detail || JSON.stringify(body));
+      return;
+    }
+    lastJobId = body.job_id;
+    let html = `Job ${escapeHtml(body.job_id)} - status: ${escapeHtml(body.job_status)}\n`;
+    html += `YES: ${body.summary_counts.yes}  PARTIALLY: ${body.summary_counts.partially}  NO: ${body.summary_counts.no}\n\n`;
+    resultEl.innerHTML = escapeHtml(html) + '<div class="actions">';
+    if (body.pdf_download_url) {
+      resultEl.innerHTML += `<a class="button-link" href="${escapeHtml(body.pdf_download_url)}">Download PDF</a>`;
+    }
+    if (body.xlsx_download_url) {
+      resultEl.innerHTML += `<a class="button-link" href="${escapeHtml(body.xlsx_download_url)}">Download XLSX (internal)</a>`;
+    }
+    if (body.job_status === "completed") {
+      resultEl.innerHTML += '<button type="button" id="summarize-button">Summarize</button>';
+    }
+    resultEl.innerHTML += "</div>";
+    if (body.error_message) {
+      resultEl.innerHTML += `<div style="color:#b00">${escapeHtml(body.error_message)}</div>`;
+    }
+    const summarizeButton = document.getElementById("summarize-button");
+    if (summarizeButton) {
+      summarizeButton.addEventListener("click", () => summarizeJob(summarizeButton));
+    }
+  } catch (err) {
+    resultEl.textContent = "Request failed: " + err;
+  } finally {
+    submitButton.disabled = false;
+    submitButton.textContent = "Generate compliance report";
+  }
+});
+</script>
+</body>
+</html>

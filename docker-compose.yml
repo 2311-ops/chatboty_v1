@@ -1,0 +1,27 @@
+services:
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    volumes:
+      # Trusted manuals, template, and approved facts are mounted read-only -
+      # never baked into the image, never writable by the running container.
+      - ./private_assets/knowledge:/app/private_assets/knowledge:ro
+      - ./private_assets/templates:/app/private_assets/templates:ro
+      - ./private_assets/approved_facts:/app/private_assets/approved_facts:ro
+      - ./outputs:/app/outputs
+      - compliance_data:/app/data
+
+volumes:
+  compliance_data:
