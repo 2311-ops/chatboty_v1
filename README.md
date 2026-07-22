@@ -1,4 +1,4 @@
-# Symbiot Technical Sales Compliance Agent
+# Symbiot Technical Sales Compliance Agent(Iskraemeco)
 
 Evidence-based AI system that checks customer tenders/RFPs against Symbiot's
 trusted product manuals and fills the Ethiopian tender compliance workbook -
