@@ -5,13 +5,17 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.agent.graph import ALLOWED_UPLOAD_EXTENSIONS, build_initial_state, build_job_record
 from app.agent.schemas import JobStatus
-from app.compliance.summarizer import ComplianceReportSummary, summarize_compliance_report
+from app.compliance.summarizer import (
+    ComplianceReportSummary,
+    normalize_summary_language,
+    summarize_compliance_report,
+)
 from app.output.filenames import safe_slug
 from app.persistence import jobs as jobs_repo
 
@@ -53,6 +57,7 @@ class ComplianceSummaryResponse(BaseModel):
     job_id: str
     customer_name: str
     project_name: str
+    language: str
     summary_counts: SummaryCountsResponse
     summary: ComplianceReportSummary
 
@@ -178,8 +183,13 @@ async def get_job_status(request: Request, job_id: str) -> JobStatusResponse:
     )
 
 
-async def _summarize_job(request: Request, job_id: str) -> ComplianceSummaryResponse:
+async def _summarize_job(request: Request, job_id: str, language: str = "en") -> ComplianceSummaryResponse:
     _validate_job_id(job_id)
+    try:
+        normalized_language = normalize_summary_language(language)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     state_app = request.app.state
     job = jobs_repo.get_job(state_app.conn, job_id)
     if job is None:
@@ -204,6 +214,7 @@ async def _summarize_job(request: Request, job_id: str) -> ComplianceSummaryResp
             project_name=job.project_name,
             assessments=assessments,
             use_llm=state_app.settings.llm_summary_synthesis_enabled,
+            language=normalized_language,
         )
     except Exception as exc:
         logger.exception("Compliance summary generation failed for job %s", job_id)
@@ -213,19 +224,28 @@ async def _summarize_job(request: Request, job_id: str) -> ComplianceSummaryResp
         job_id=job.job_id,
         customer_name=job.customer_name,
         project_name=job.project_name,
+        language=normalized_language,
         summary_counts=SummaryCountsResponse(**job.summary_counts.model_dump()),
         summary=summary,
     )
 
 
 @router.post("/{job_id}/summary", response_model=ComplianceSummaryResponse)
-async def summarize_job(request: Request, job_id: str) -> ComplianceSummaryResponse:
-    return await _summarize_job(request, job_id)
+async def summarize_job(
+    request: Request,
+    job_id: str,
+    language: str = Query(default="en", description="Summary language: en or ar."),
+) -> ComplianceSummaryResponse:
+    return await _summarize_job(request, job_id, language=language)
 
 
 @router.get("/{job_id}/summary", response_model=ComplianceSummaryResponse)
-async def summarize_job_from_browser(request: Request, job_id: str) -> ComplianceSummaryResponse:
-    return await _summarize_job(request, job_id)
+async def summarize_job_from_browser(
+    request: Request,
+    job_id: str,
+    language: str = Query(default="en", description="Summary language: en or ar."),
+) -> ComplianceSummaryResponse:
+    return await _summarize_job(request, job_id, language=language)
 
 
 @router.get("/{job_id}/pdf")

@@ -84,6 +84,26 @@ def test_summarizer_uses_structured_llm_output():
     prompt = structured.invoke.call_args.args[0]
     assert "Customer: Acme" in prompt
     assert "Outage notification" in prompt
+    assert "Output language: English" in prompt
+
+
+def test_summarizer_can_request_arabic_structured_output():
+    llm = MagicMock()
+    structured = MagicMock()
+    structured.invoke.return_value = _summary()
+    llm.with_structured_output.return_value = structured
+
+    summarize_compliance_report(
+        llm,
+        customer_name="Acme",
+        project_name="Metering",
+        assessments=[_assessment()],
+        language="ar",
+    )
+
+    prompt = structured.invoke.call_args.args[0]
+    assert "Output language: Arabic" in prompt
+    assert "Keep the compliance status labels YES, PARTIALLY, and NO exactly in English" in prompt
 
 
 def test_summarizer_can_skip_llm_for_stable_local_summary():
@@ -98,5 +118,23 @@ def test_summarizer_can_skip_llm_for_stable_local_summary():
     )
 
     assert "Acme / Metering" in result.overall_summary
+    assert result.sales_next_steps
+    llm.with_structured_output.assert_not_called()
+
+
+def test_summarizer_can_skip_llm_for_arabic_summary():
+    llm = MagicMock()
+
+    result = summarize_compliance_report(
+        llm,
+        customer_name="Acme",
+        project_name="Metering",
+        assessments=[_assessment()],
+        use_llm=False,
+        language="ar",
+    )
+
+    assert "بالنسبة" in result.overall_summary
+    assert "YES" in result.status_explanation
     assert result.sales_next_steps
     llm.with_structured_output.assert_not_called()

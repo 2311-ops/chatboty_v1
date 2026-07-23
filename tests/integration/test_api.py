@@ -98,6 +98,14 @@ def test_summary_job_not_found_returns_404():
     assert r.status_code == 404
 
 
+def test_summary_rejects_unsupported_language():
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/v1/compliance/00000000-0000-0000-0000-000000000000/summary?language=fr"
+        )
+    assert r.status_code == 400
+
+
 def test_invalid_job_id_format_returns_404():
     with TestClient(app) as client:
         r = client.get("/api/v1/compliance/not-a-valid-uuid/pdf")

@@ -14,6 +14,8 @@ from app.llm.structured import with_structured_output
 
 logger = logging.getLogger(__name__)
 
+SUPPORTED_SUMMARY_LANGUAGES = {"en", "ar"}
+
 
 class ComplianceReportSummary(BaseModel):
     overall_summary: str = Field(
@@ -85,12 +87,23 @@ def _top_items(values: list[str], limit: int = 6) -> list[str]:
     return list(dict.fromkeys(item for item in values if item and item.strip()))[:limit]
 
 
+def normalize_summary_language(language: str | None) -> str:
+    value = (language or "en").strip().lower()
+    if value in {"en", "eng", "english"}:
+        return "en"
+    if value in {"ar", "ara", "arabic", "arabic_ar"}:
+        return "ar"
+    raise ValueError("Summary language must be 'en' or 'ar'.")
+
+
 def build_deterministic_summary(
     *,
     customer_name: str,
     project_name: str,
     assessments: list[RequirementAssessment],
+    language: str = "en",
 ) -> ComplianceReportSummary:
+    language = normalize_summary_language(language)
     counts = Counter(a.final_status for a in assessments)
     supported: list[str] = []
     missing: list[str] = []
@@ -108,6 +121,39 @@ def build_deterministic_summary(
                 supported.append(atomic.supported_capability)
             missing.extend(atomic.missing_elements)
             conditions.extend(atomic.implementation_conditions)
+
+    if language == "ar":
+        overall = (
+            f"بالنسبة إلى {customer_name} / {project_name}، يحتوي جدول الامتثال على {len(assessments)} "
+            f"متطلبات: {counts['YES']} YES، و{counts['PARTIALLY']} PARTIALLY، و{counts['NO']} NO. "
+            "أقوى النقاط هي البنود المدعومة بمصادر معتمدة واضحة. البنود المصنفة PARTIALLY أو NO تحتاج "
+            "متابعة لأن الدليل غير مكتمل، أو يعتمد على التنفيذ، أو غير موثق في مصادر Symbiot المعتمدة."
+        )
+        return ComplianceReportSummary(
+            overall_summary=overall,
+            status_explanation=(
+                "YES يعني أن الدليل المعتمد يدعم المتطلب. PARTIALLY يعني أن جزءا من القدرة موجود "
+                "لكن توجد شروط أو فجوات أو تأكيدات مطلوبة. NO يعني أن القدرة أو الالتزام المطلوب "
+                "غير موثق في المصادر المعتمدة التي تمت مراجعتها."
+            ),
+            pros=_top_items(supported) or ["قرارات الامتثال مبنية على أدلة معتمدة وليست على افتراضات."],
+            cons=_top_items(missing) or ["بعض المتطلبات تحتاج أدلة معتمدة إضافية أو تأكيدا من المالكين."],
+            obstacles=_top_items(missing + conditions)
+            or ["قد لا تغطي الوثائق المعتمدة كل تفاصيل العطاء."],
+            applicable_reasons=_top_items(supported)
+            or ["البنود القابلة للتطبيق هي البنود المرتبطة بدليل معتمد ومذكور."],
+            non_applicable_reasons=_top_items(missing)
+            or ["البنود غير المدعومة لا يوجد لها دليل معتمد في قاعدة المعرفة الحالية."],
+            sales_next_steps=[
+                "راجع صفوف PARTIALLY وNO أولا مع فرق المنتج والتنفيذ.",
+                "اجمع أدلة معتمدة للقدرات أو الشهادات أو التزامات التنفيذ الناقصة.",
+                "أكد افتراضات العميل الخاصة بالنشر والاستضافة والمعايرة والامتثال.",
+                "حدث الحقائق أو الأدلة المعتمدة قبل إعادة توليد التقرير النهائي للعميل.",
+            ],
+            requirement_highlights=_top_items(highlights) or ["تم تقييم كل المتطلبات وتصديرها."],
+            caveats=_top_items(caveats)
+            or ["هذا الملخص محدود بالتقييمات المحفوظة والأدلة المعتمدة فقط."],
+        )
 
     overall = (
         f"For {customer_name} / {project_name}, the compliance sheet contains {len(assessments)} "
@@ -150,23 +196,34 @@ def summarize_compliance_report(
     project_name: str,
     assessments: list[RequirementAssessment],
     use_llm: bool = True,
+    language: str = "en",
 ) -> ComplianceReportSummary:
+    language = normalize_summary_language(language)
     if not use_llm:
         return build_deterministic_summary(
             customer_name=customer_name,
             project_name=project_name,
             assessments=assessments,
+            language=language,
         )
 
     counts = Counter(a.final_status for a in assessments)
+    language_instruction = (
+        "Write the whole narrative and all list items in Arabic. Keep the compliance status labels "
+        "YES, PARTIALLY, and NO exactly in English."
+        if language == "ar"
+        else "Write the whole narrative and all list items in English."
+    )
     prompt = (
         "You are helping a technical sales team understand a generated compliance sheet.\n"
         "Use only the assessment data below. Do not invent product capabilities, certifications, "
         "implementation commitments, page references, or future roadmap claims.\n\n"
         f"Customer: {customer_name}\n"
         f"Project: {project_name}\n"
+        f"Output language: {'Arabic' if language == 'ar' else 'English'}\n"
         f"Status counts: YES={counts['YES']} PARTIALLY={counts['PARTIALLY']} NO={counts['NO']} "
         f"TOTAL={len(assessments)}\n\n"
+        f"{language_instruction}\n"
         "Write a concise but practical sales-facing summary. Keep overall_summary under 120 words. "
         "Keep each list to 3-6 short items. Explain why statuses are what they are, what is applicable, "
         "what is not documented, obstacles, pros, cons, and next steps.\n\n"
@@ -182,4 +239,5 @@ def summarize_compliance_report(
             customer_name=customer_name,
             project_name=project_name,
             assessments=assessments,
+            language=language,
         )

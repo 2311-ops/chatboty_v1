@@ -2,42 +2,917 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Symbiot Technical Sales Compliance Agent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Symbiot Compliance Agent</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 840px; margin: 40px auto; padding: 0 16px; color: #1a1a1a; }
-  h1 { font-size: 1.4rem; }
-  label { display: block; margin-top: 12px; font-weight: 600; }
-  input, select { width: 100%; padding: 8px; margin-top: 4px; box-sizing: border-box; }
-  button { margin-top: 20px; padding: 10px 18px; font-size: 1rem; cursor: pointer; }
-  button:disabled { cursor: wait; opacity: 0.7; }
-  #result { margin-top: 24px; padding: 12px; border-radius: 6px; background: #f4f4f4; white-space: pre-wrap; }
-  #summary { margin-top: 16px; padding: 16px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; }
-  #summary h2 { margin: 0 0 10px; font-size: 1.1rem; }
-  #summary h3 { margin: 16px 0 6px; font-size: 0.95rem; }
-  #summary p { margin: 8px 0; line-height: 1.5; }
-  #summary ul { margin: 6px 0 0 20px; padding: 0; }
-  #summary li { margin: 4px 0; }
-  .actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  a.button-link { display: inline-block; margin-top: 8px; }
+  :root {
+    --bg: #f6f7f4;
+    --surface: #ffffff;
+    --surface-2: #eef4f2;
+    --ink: #17211f;
+    --muted: #5c6965;
+    --subtle: #77837f;
+    --border: #d8e0dd;
+    --border-strong: #b9c8c4;
+    --primary: #006d77;
+    --primary-strong: #00545d;
+    --primary-soft: #dff2f1;
+    --accent: #3d5a80;
+    --success: #1f7a4d;
+    --success-bg: #e7f5ed;
+    --warning: #946200;
+    --warning-bg: #fff3d6;
+    --danger: #b42318;
+    --danger-bg: #fde8e5;
+    --focus: #111827;
+    --shadow: 0 16px 40px rgba(23, 33, 31, 0.08);
+    --radius: 8px;
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    min-width: 320px;
+    background: var(--bg);
+  }
+
+  body {
+    margin: 0;
+    font-family: Arial, Helvetica, sans-serif;
+    color: var(--ink);
+    background:
+      linear-gradient(180deg, rgba(0, 109, 119, 0.08), rgba(246, 247, 244, 0) 280px),
+      var(--bg);
+    line-height: 1.5;
+  }
+
+  button, input, select {
+    font: inherit;
+  }
+
+  button, a, input[type="file"] {
+    touch-action: manipulation;
+  }
+
+  a {
+    color: var(--primary-strong);
+    text-underline-offset: 3px;
+  }
+
+  .skip-link {
+    position: absolute;
+    left: 16px;
+    top: -60px;
+    z-index: 20;
+    padding: 10px 14px;
+    border-radius: 6px;
+    color: #fff;
+    background: var(--focus);
+  }
+
+  .skip-link:focus { top: 16px; }
+
+  .shell {
+    width: min(1180px, calc(100% - 32px));
+    margin: 0 auto;
+    padding: 20px 0 40px;
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 64px;
+    margin-bottom: 18px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    place-items: center;
+    border: 1px solid rgba(0, 109, 119, 0.22);
+    border-radius: var(--radius);
+    color: var(--primary);
+    background: var(--surface);
+    box-shadow: 0 8px 22px rgba(0, 109, 119, 0.09);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(1.22rem, 1rem + 0.9vw, 1.8rem);
+    line-height: 1.2;
+    letter-spacing: 0;
+  }
+
+  .eyebrow {
+    margin: 2px 0 0;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.76);
+    font-size: 0.9rem;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    background: var(--subtle);
+  }
+
+  .status-pill.is-ready .status-dot { background: var(--success); }
+  .status-pill.is-error .status-dot { background: var(--danger); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.02fr) minmax(320px, 0.78fr);
+    gap: 18px;
+    align-items: start;
+  }
+
+  .panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 18px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .panel-title {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.3;
+  }
+
+  .panel-copy {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 0.93rem;
+  }
+
+  .panel-body {
+    padding: 18px;
+  }
+
+  .form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .field {
+    display: grid;
+    gap: 6px;
+  }
+
+  .field.full {
+    grid-column: 1 / -1;
+  }
+
+  label, legend {
+    color: var(--ink);
+    font-size: 0.92rem;
+    font-weight: 700;
+  }
+
+  .required {
+    color: var(--danger);
+    font-weight: 700;
+  }
+
+  .hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.86rem;
+  }
+
+  input[type="text"] {
+    width: 100%;
+    min-height: 46px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    color: var(--ink);
+    background: #fff;
+    outline: none;
+    transition: border-color 180ms ease, box-shadow 180ms ease, background 180ms ease;
+  }
+
+  input[type="text"]:hover {
+    border-color: var(--primary);
+  }
+
+  input[type="text"]:focus-visible,
+  input[type="file"]:focus-visible,
+  button:focus-visible,
+  a:focus-visible {
+    outline: 3px solid rgba(17, 24, 39, 0.24);
+    outline-offset: 3px;
+  }
+
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .file-box {
+    position: relative;
+    display: grid;
+    gap: 10px;
+    min-height: 132px;
+    padding: 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    transition: border-color 180ms ease, background 180ms ease;
+  }
+
+  .file-box:focus-within,
+  .file-box.has-file {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .file-icon {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    flex: 0 0 44px;
+    place-items: center;
+    border-radius: 6px;
+    color: var(--primary);
+    background: #fff;
+    border: 1px solid var(--border);
+  }
+
+  input[type="file"] {
+    width: 100%;
+    min-height: 44px;
+    color: var(--muted);
+  }
+
+  input[type="file"]::file-selector-button {
+    min-height: 40px;
+    margin-right: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--primary);
+    border-radius: 6px;
+    color: #fff;
+    background: var(--primary);
+    cursor: pointer;
+    transition: background 180ms ease, border-color 180ms ease;
+  }
+
+  input[type="file"]::file-selector-button:hover {
+    border-color: var(--primary-strong);
+    background: var(--primary-strong);
+  }
+
+  .button-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 18px;
+  }
+
+  .btn,
+  .button-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 10px 14px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-decoration: none;
+    cursor: pointer;
+    transition: transform 160ms ease, background 180ms ease, border-color 180ms ease, color 180ms ease, opacity 180ms ease;
+  }
+
+  .btn:active,
+  .button-link:active {
+    transform: translateY(1px);
+  }
+
+  .btn-primary {
+    color: #fff;
+    background: var(--primary);
+  }
+
+  .btn-primary:hover {
+    background: var(--primary-strong);
+  }
+
+  .btn-secondary,
+  .button-link {
+    border-color: var(--border-strong);
+    color: var(--ink);
+    background: #fff;
+  }
+
+  .btn-secondary:hover,
+  .button-link:hover {
+    border-color: var(--primary);
+    color: var(--primary-strong);
+    background: var(--primary-soft);
+  }
+
+  button:disabled {
+    cursor: wait;
+    opacity: 0.58;
+  }
+
+  .process {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 18px;
+  }
+
+  .step {
+    min-height: 68px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    background: #fff;
+  }
+
+  .step strong {
+    display: block;
+    color: var(--ink);
+    font-size: 0.9rem;
+  }
+
+  .step span {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.82rem;
+  }
+
+  .step.is-active {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .step.is-done {
+    border-color: rgba(31, 122, 77, 0.35);
+    background: var(--success-bg);
+  }
+
+  .result-panel {
+    display: none;
+    margin-top: 18px;
+  }
+
+  .result-panel.is-visible {
+    display: block;
+  }
+
+  .loading-bar {
+    display: none;
+    overflow: hidden;
+    height: 8px;
+    border-radius: 999px;
+    background: #dbe5e2;
+  }
+
+  .loading-bar.is-visible {
+    display: block;
+  }
+
+  .loading-bar::before {
+    content: "";
+    display: block;
+    width: 42%;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--primary), var(--accent));
+    animation: loading 1.25s ease-in-out infinite;
+  }
+
+  @keyframes loading {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(245%); }
+  }
+
+  .result-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .metric {
+    min-height: 82px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: #fff;
+  }
+
+  .metric span {
+    display: block;
+    color: var(--muted);
+    font-size: 0.82rem;
+    font-weight: 700;
+  }
+
+  .metric strong {
+    display: block;
+    margin-top: 4px;
+    font-size: 1.7rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .metric.yes strong { color: var(--success); }
+  .metric.partial strong { color: var(--warning); }
+  .metric.no strong { color: var(--danger); }
+
+  .job-meta {
+    display: grid;
+    gap: 6px;
+    margin: 14px 0 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+  }
+
+  .summary-panel {
+    display: none;
+    margin-top: 18px;
+  }
+
+  .summary-panel.is-visible {
+    display: block;
+  }
+
+  .summary-panel[dir="rtl"] {
+    text-align: right;
+  }
+
+  .summary-lead {
+    margin: 0;
+    color: var(--ink);
+    font-size: 1rem;
+  }
+
+  .summary-section {
+    padding-top: 16px;
+    margin-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+
+  .summary-section h3 {
+    margin: 0 0 8px;
+    font-size: 0.96rem;
+  }
+
+  .summary-section p,
+  .summary-section ul {
+    margin: 0;
+    color: var(--muted);
+  }
+
+  .summary-section ul {
+    display: grid;
+    gap: 8px;
+    padding-left: 20px;
+  }
+
+  .summary-panel[dir="rtl"] .summary-section ul {
+    padding-right: 20px;
+    padding-left: 0;
+  }
+
+  .side-stack {
+    display: grid;
+    gap: 18px;
+  }
+
+  .checklist {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .checklist li {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+
+  .check {
+    display: grid;
+    width: 22px;
+    height: 22px;
+    place-items: center;
+    border-radius: 999px;
+    color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .health-grid {
+    display: grid;
+    gap: 8px;
+  }
+
+  .health-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 36px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    background: #fff;
+    font-size: 0.88rem;
+  }
+
+  .health-item strong {
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+
+  .badge.ok {
+    color: var(--success);
+    background: var(--success-bg);
+  }
+
+  .badge.warn {
+    color: var(--warning);
+    background: var(--warning-bg);
+  }
+
+  .badge.fail {
+    color: var(--danger);
+    background: var(--danger-bg);
+  }
+
+  .alert {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--muted);
+    background: #fff;
+  }
+
+  .alert.error {
+    border-color: rgba(180, 35, 24, 0.35);
+    color: var(--danger);
+    background: var(--danger-bg);
+  }
+
+  .alert.success {
+    border-color: rgba(31, 122, 77, 0.35);
+    color: var(--success);
+    background: var(--success-bg);
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .icon {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    fill: none;
+  }
+
+  @media (max-width: 900px) {
+    .layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 680px) {
+    .shell {
+      width: min(100% - 24px, 1180px);
+      padding-top: 12px;
+    }
+
+    .topbar,
+    .panel-header {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .top-actions {
+      justify-content: flex-start;
+    }
+
+    .form-grid,
+    .process,
+    .result-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .button-row,
+    .actions {
+      align-items: stretch;
+      flex-direction: column;
+    }
+
+    .btn,
+    .button-link {
+      width: 100%;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 </style>
 </head>
 <body>
-<h1>Symbiot Technical Sales Compliance Agent</h1>
-<p>Upload a customer requirements document (PDF, DOCX, or XLSX) to generate a compliance workbook and PDF.</p>
+<a class="skip-link" href="#main">Skip to main content</a>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path d="M4 5h16" />
+          <path d="M4 12h10" />
+          <path d="M4 19h16" />
+          <path d="m16 11 2 2 4-5" />
+        </svg>
+      </div>
+      <div>
+        <h1>Symbiot Compliance Agent</h1>
+        <p class="eyebrow">Technical sales report engine</p>
+      </div>
+    </div>
+    <div class="top-actions" aria-label="Service status">
+      <span id="system-pill" class="status-pill">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="system-status">Checking system</span>
+      </span>
+      <a class="button-link" href="/docs" target="_blank" rel="noreferrer">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+          <path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z" />
+          <path d="M9 13h6" />
+          <path d="M9 17h6" />
+        </svg>
+        API docs
+      </a>
+    </div>
+  </header>
 
-<form id="upload-form">
-  <label>Customer name<input name="customer_name" required /></label>
-  <label>Project name<input name="project_name" required /></label>
-  <label>Tender reference (optional)<input name="tender_reference" /></label>
-  <label>Requirements document<input type="file" name="file" accept=".pdf,.docx,.xlsx" required /></label>
-  <button type="submit">Generate compliance report</button>
-</form>
+  <main id="main" class="layout">
+    <section class="panel" aria-labelledby="upload-title">
+      <div class="panel-header">
+        <div>
+          <h2 id="upload-title" class="panel-title">Generate compliance report</h2>
+          <p class="panel-copy">Create the customer-facing PDF and internal workbook from an RFP file.</p>
+        </div>
+      </div>
 
-<div id="result" style="display:none"></div>
-<div id="summary" style="display:none"></div>
+      <div class="panel-body">
+        <form id="upload-form" novalidate>
+          <div class="form-grid">
+            <div class="field">
+              <label for="customer-name">Customer name <span class="required">*</span></label>
+              <input id="customer-name" name="customer_name" type="text" autocomplete="organization" required />
+              <p class="hint" id="customer-hint">Used in the generated workbook and PDF.</p>
+            </div>
+
+            <div class="field">
+              <label for="project-name">Project name <span class="required">*</span></label>
+              <input id="project-name" name="project_name" type="text" autocomplete="off" required />
+              <p class="hint" id="project-hint">Use the tender or opportunity name.</p>
+            </div>
+
+            <div class="field full">
+              <label for="tender-reference">Tender reference</label>
+              <input id="tender-reference" name="tender_reference" type="text" autocomplete="off" />
+              <p class="hint">Optional reference number or bid identifier.</p>
+            </div>
+
+            <fieldset class="field full">
+              <legend>Requirements document <span class="required">*</span></legend>
+              <div id="file-box" class="file-box">
+                <div class="file-row">
+                  <span class="file-icon" aria-hidden="true">
+                    <svg class="icon" viewBox="0 0 24 24">
+                      <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+                      <path d="M17 21H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h7l5 5v11a2 2 0 0 1-2 2Z" />
+                      <path d="M12 11v6" />
+                      <path d="m9 14 3-3 3 3" />
+                    </svg>
+                  </span>
+                  <div>
+                    <strong id="file-name">No file selected</strong>
+                    <p class="hint" id="file-hint">PDF, DOCX, or XLSX.</p>
+                  </div>
+                </div>
+                <input id="requirements-file" type="file" name="file" accept=".pdf,.docx,.xlsx" required aria-describedby="file-hint" />
+              </div>
+            </fieldset>
+          </div>
+
+          <div class="button-row">
+            <button id="generate-button" class="btn btn-primary" type="submit">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 21h14" />
+              </svg>
+              Generate compliance report
+            </button>
+            <span class="hint" id="submit-hint">Large RFPs can take several minutes under free-tier rate limits.</span>
+          </div>
+        </form>
+
+        <div class="process" aria-label="Generation workflow">
+          <div id="step-upload" class="step is-active"><strong>1. Upload</strong><span>RFP received</span></div>
+          <div id="step-analyze" class="step"><strong>2. Analyze</strong><span>Requirements extracted</span></div>
+          <div id="step-assess" class="step"><strong>3. Assess</strong><span>Evidence checked</span></div>
+          <div id="step-export" class="step"><strong>4. Export</strong><span>PDF and XLSX ready</span></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="side-stack" aria-label="Readiness and review">
+      <section class="panel" aria-labelledby="health-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="health-title" class="panel-title">System readiness</h2>
+            <p class="panel-copy">Live checks from the running service.</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div id="health-grid" class="health-grid" aria-live="polite">
+            <div class="health-item"><strong>Knowledge</strong><span class="badge warn">Checking</span></div>
+            <div class="health-item"><strong>Template</strong><span class="badge warn">Checking</span></div>
+            <div class="health-item"><strong>Model</strong><span class="badge warn">Checking</span></div>
+            <div class="health-item"><strong>PDF export</strong><span class="badge warn">Checking</span></div>
+            <div class="health-item"><strong>Database</strong><span class="badge warn">Checking</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="review-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="review-title" class="panel-title">Sales review focus</h2>
+            <p class="panel-copy">Use the generated files as the evidence-backed working draft.</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <ul class="checklist">
+            <li><span class="check" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7" /></svg></span><span>Confirm all customer-specific assumptions before submission.</span></li>
+            <li><span class="check" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7" /></svg></span><span>Review PARTIALLY and NO rows with the product owner.</span></li>
+            <li><span class="check" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7" /></svg></span><span>Use the summary to prepare clarifications and next actions.</span></li>
+          </ul>
+        </div>
+      </section>
+    </aside>
+
+    <section id="result" class="panel result-panel" aria-labelledby="result-title" aria-live="polite">
+      <div class="panel-header">
+        <div>
+          <h2 id="result-title" class="panel-title">Report status</h2>
+          <p id="result-copy" class="panel-copy">Waiting for a generated report.</p>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div id="loading-bar" class="loading-bar" role="progressbar" aria-label="Generating report"></div>
+        <div id="result-content"></div>
+      </div>
+    </section>
+
+    <section id="summary" class="panel summary-panel" aria-labelledby="summary-title" aria-live="polite">
+      <div class="panel-header">
+        <div>
+          <h2 id="summary-title" class="panel-title">Technical sales summary</h2>
+          <p id="summary-copy" class="panel-copy">Generated after a completed compliance report.</p>
+        </div>
+      </div>
+      <div id="summary-content" class="panel-body"></div>
+    </section>
+  </main>
+</div>
 
 <script>
 let lastJobId = null;
+
+const form = document.getElementById("upload-form");
+const fileInput = document.getElementById("requirements-file");
+const fileBox = document.getElementById("file-box");
+const fileName = document.getElementById("file-name");
+const resultPanel = document.getElementById("result");
+const resultCopy = document.getElementById("result-copy");
+const resultContent = document.getElementById("result-content");
+const loadingBar = document.getElementById("loading-bar");
+const summaryPanel = document.getElementById("summary");
+const summaryTitle = document.getElementById("summary-title");
+const summaryContent = document.getElementById("summary-content");
+const summaryCopy = document.getElementById("summary-copy");
+const generateButton = document.getElementById("generate-button");
+const systemPill = document.getElementById("system-pill");
+const systemStatus = document.getElementById("system-status");
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -48,114 +923,265 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function icon(name) {
+  const paths = {
+    download: '<path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" />',
+    summary: '<path d="M8 6h8" /><path d="M8 10h8" /><path d="M8 14h5" /><path d="M5 3h14v18l-3-2-3 2-3-2-3 2-2-1.4Z" />',
+    retry: '<path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />'
+  };
+  return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${paths[name] || ""}</svg>`;
+}
+
+function setSteps(state) {
+  const order = ["upload", "analyze", "assess", "export"];
+  const activeIndex = order.indexOf(state);
+  order.forEach((name, index) => {
+    const el = document.getElementById(`step-${name}`);
+    el.classList.toggle("is-done", activeIndex > index || state === "done");
+    el.classList.toggle("is-active", activeIndex === index);
+  });
+}
+
+function showResult(copy, html, loading = false) {
+  resultPanel.classList.add("is-visible");
+  resultCopy.textContent = copy;
+  resultContent.innerHTML = html;
+  loadingBar.classList.toggle("is-visible", loading);
+}
+
+function showAlert(message, type = "") {
+  showResult(type === "error" ? "Action needed" : "Status update", `<div class="alert ${type}">${escapeHtml(message)}</div>`);
+}
+
 function renderList(items) {
   if (!items || !items.length) {
-    return "<p>None listed.</p>";
+    return "<p>No items listed.</p>";
   }
   return `<ul>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`;
 }
 
+function summaryLabels(language) {
+  if (language === "ar") {
+    return {
+      title: "Technical sales summary (Arabic)",
+      status: "شرح حالات الامتثال",
+      pros: "نقاط القوة",
+      cons: "نقاط الضعف",
+      obstacles: "العوائق",
+      applicable: "أسباب قابلية التطبيق",
+      nonApplicable: "غير قابل للتطبيق أو غير موثق",
+      highlights: "أهم ملاحظات المتطلبات",
+      nextSteps: "الخطوات التالية المقترحة",
+      caveats: "تنبيهات وحدود الدليل"
+    };
+  }
+  return {
+    title: "Technical sales summary",
+    status: "Status explanation",
+    pros: "Pros",
+    cons: "Cons",
+    obstacles: "Obstacles",
+    applicable: "Applicable reasons",
+    nonApplicable: "Not applicable or undocumented",
+    highlights: "Requirement highlights",
+    nextSteps: "Recommended next steps",
+    caveats: "Caveats"
+  };
+}
+
 function renderSummary(body) {
   const s = body.summary;
+  const labels = summaryLabels(body.language);
+  const sections = [
+    [labels.status, `<p>${escapeHtml(s.status_explanation)}</p>`],
+    [labels.pros, renderList(s.pros)],
+    [labels.cons, renderList(s.cons)],
+    [labels.obstacles, renderList(s.obstacles)],
+    [labels.applicable, renderList(s.applicable_reasons)],
+    [labels.nonApplicable, renderList(s.non_applicable_reasons)],
+    [labels.highlights, renderList(s.requirement_highlights)],
+    [labels.nextSteps, renderList(s.sales_next_steps)],
+    [labels.caveats, renderList(s.caveats)]
+  ];
   return `
-    <h2>Technical sales summary</h2>
-    <p>${escapeHtml(s.overall_summary)}</p>
-    <h3>Status explanation</h3>
-    <p>${escapeHtml(s.status_explanation)}</p>
-    <h3>Pros</h3>
-    ${renderList(s.pros)}
-    <h3>Cons</h3>
-    ${renderList(s.cons)}
-    <h3>Obstacles</h3>
-    ${renderList(s.obstacles)}
-    <h3>Why items are applicable</h3>
-    ${renderList(s.applicable_reasons)}
-    <h3>Why items are not applicable or not documented</h3>
-    ${renderList(s.non_applicable_reasons)}
-    <h3>Requirement highlights</h3>
-    ${renderList(s.requirement_highlights)}
-    <h3>Recommended next steps</h3>
-    ${renderList(s.sales_next_steps)}
-    <h3>Caveats</h3>
-    ${renderList(s.caveats)}
+    <p class="summary-lead">${escapeHtml(s.overall_summary)}</p>
+    ${sections.map(([title, content]) => `
+      <section class="summary-section">
+        <h3>${escapeHtml(title)}</h3>
+        ${content}
+      </section>
+    `).join("")}
   `;
 }
 
-async function summarizeJob(button) {
+async function summarizeJob(button, language) {
   if (!lastJobId) {
     return;
   }
-  const summaryEl = document.getElementById("summary");
+  const labels = summaryLabels(language);
+  const summaryButtons = document.querySelectorAll(".summary-action");
+  summaryButtons.forEach((summaryButton) => {
+    summaryButton.disabled = true;
+  });
   button.disabled = true;
-  button.textContent = "Summarizing...";
-  summaryEl.style.display = "block";
-  summaryEl.textContent = "Generating summary...";
+  button.innerHTML = `${icon("summary")} Summarizing`;
+  summaryPanel.classList.add("is-visible");
+  summaryPanel.setAttribute("dir", language === "ar" ? "rtl" : "ltr");
+  summaryTitle.textContent = labels.title;
+  summaryCopy.textContent = language === "ar" ? "Generating Arabic summary." : "Generating English summary.";
+  summaryContent.innerHTML = '<div class="alert">Preparing the technical sales summary.</div>';
+
   try {
-    const response = await fetch(`/api/v1/compliance/${lastJobId}/summary`, { method: "POST" });
+    const response = await fetch(`/api/v1/compliance/${lastJobId}/summary?language=${encodeURIComponent(language)}`, { method: "POST" });
     const body = await response.json();
     if (!response.ok) {
-      summaryEl.textContent = "Summary error: " + (body.detail || JSON.stringify(body));
+      summaryCopy.textContent = "Summary failed.";
+      summaryContent.innerHTML = `<div class="alert error">${escapeHtml(body.detail || JSON.stringify(body))}</div>`;
       return;
     }
-    summaryEl.innerHTML = renderSummary(body);
+    summaryPanel.setAttribute("dir", body.language === "ar" ? "rtl" : "ltr");
+    summaryTitle.textContent = summaryLabels(body.language).title;
+    summaryCopy.textContent = `${body.language === "ar" ? "Arabic" : "English"} summary ready for job ${lastJobId}.`;
+    summaryContent.innerHTML = renderSummary(body);
   } catch (err) {
-    summaryEl.textContent = "Summary request failed: " + err;
+    summaryCopy.textContent = "Summary request failed.";
+    summaryContent.innerHTML = `<div class="alert error">${escapeHtml(err)}</div>`;
   } finally {
-    button.disabled = false;
-    button.textContent = "Summarize";
+    summaryButtons.forEach((summaryButton) => {
+      summaryButton.disabled = false;
+    });
+    const englishButton = document.getElementById("summarize-english-button");
+    const arabicButton = document.getElementById("summarize-arabic-button");
+    if (englishButton) {
+      englishButton.innerHTML = `${icon("summary")} Summarize in English`;
+    }
+    if (arabicButton) {
+      arabicButton.innerHTML = `${icon("summary")} Summarize in Arabic`;
+    }
   }
 }
 
-document.getElementById("upload-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const form = e.target;
+function renderReport(body) {
+  const counts = body.summary_counts || { yes: 0, partially: 0, no: 0 };
+  const actions = [];
+  if (body.pdf_download_url) {
+    actions.push(`<a class="button-link" href="${escapeHtml(body.pdf_download_url)}">${icon("download")} Download PDF</a>`);
+  }
+  if (body.xlsx_download_url) {
+    actions.push(`<a class="button-link" href="${escapeHtml(body.xlsx_download_url)}">${icon("download")} Download XLSX</a>`);
+  }
+  if (body.job_status === "completed") {
+    actions.push(`<button type="button" id="summarize-english-button" class="btn btn-secondary summary-action" data-language="en">${icon("summary")} Summarize in English</button>`);
+    actions.push(`<button type="button" id="summarize-arabic-button" class="btn btn-secondary summary-action" data-language="ar">${icon("summary")} Summarize in Arabic</button>`);
+  }
+
+  return `
+    <div class="result-grid" aria-label="Compliance status counts">
+      <div class="metric yes"><span>YES</span><strong>${escapeHtml(counts.yes)}</strong></div>
+      <div class="metric partial"><span>PARTIALLY</span><strong>${escapeHtml(counts.partially)}</strong></div>
+      <div class="metric no"><span>NO</span><strong>${escapeHtml(counts.no)}</strong></div>
+    </div>
+    <div class="job-meta">
+      <div><strong>Job:</strong> ${escapeHtml(body.job_id)}</div>
+      <div><strong>Status:</strong> ${escapeHtml(body.job_status)}</div>
+    </div>
+    <div class="actions">${actions.join("")}</div>
+    ${body.error_message ? `<div class="alert error">${escapeHtml(body.error_message)}</div>` : ""}
+  `;
+}
+
+function validateForm() {
+  const missing = [];
+  for (const input of form.querySelectorAll("[required]")) {
+    if (!input.value) {
+      missing.push(input);
+    }
+  }
+  if (missing.length) {
+    missing[0].focus();
+    showAlert("Fill the required fields before generating the report.", "error");
+    return false;
+  }
+  return true;
+}
+
+async function loadHealth() {
+  try {
+    const response = await fetch("/health");
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.detail || "Health check failed");
+    }
+    const checks = [
+      ["Knowledge", body.knowledge_ready],
+      ["Template", body.template_ready],
+      ["Model", body.model_configured],
+      ["PDF export", body.libreoffice_ready],
+      ["Database", body.database_ready]
+    ];
+    document.getElementById("health-grid").innerHTML = checks.map(([label, ok]) => `
+      <div class="health-item">
+        <strong>${label}</strong>
+        <span class="badge ${ok ? "ok" : "fail"}">${ok ? "Ready" : "Needs attention"}</span>
+      </div>
+    `).join("");
+    const allReady = checks.every(([, ok]) => ok);
+    systemPill.classList.toggle("is-ready", allReady);
+    systemPill.classList.toggle("is-error", !allReady);
+    systemStatus.textContent = allReady ? "System ready" : "Check health";
+  } catch (err) {
+    systemPill.classList.add("is-error");
+    systemStatus.textContent = "Health unavailable";
+    document.getElementById("health-grid").innerHTML = `<div class="alert error">${escapeHtml(err)}</div>`;
+  }
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files && fileInput.files[0];
+  fileBox.classList.toggle("has-file", Boolean(file));
+  fileName.textContent = file ? file.name : "No file selected";
+});
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!validateForm()) {
+    return;
+  }
+
   const data = new FormData(form);
-  const resultEl = document.getElementById("result");
-  const summaryEl = document.getElementById("summary");
-  const submitButton = form.querySelector('button[type="submit"]');
   lastJobId = null;
-  submitButton.disabled = true;
-  submitButton.textContent = "Generating...";
-  resultEl.style.display = "block";
-  summaryEl.style.display = "none";
-  summaryEl.textContent = "";
-  resultEl.textContent = "Processing... this can take a minute or more.";
+  summaryPanel.classList.remove("is-visible");
+  summaryContent.textContent = "";
+  generateButton.disabled = true;
+  generateButton.innerHTML = `${icon("download")} Generating`;
+  setSteps("analyze");
+  showResult("Report generation in progress.", '<div class="alert">Processing the uploaded RFP. Keep this page open until the report is ready.</div>', true);
 
   try {
     const response = await fetch("/api/v1/compliance/generate", { method: "POST", body: data });
     const body = await response.json();
     if (!response.ok) {
-      resultEl.textContent = "Error: " + (body.detail || JSON.stringify(body));
+      setSteps("upload");
+      showAlert(body.detail || JSON.stringify(body), "error");
       return;
     }
     lastJobId = body.job_id;
-    let html = `Job ${escapeHtml(body.job_id)} - status: ${escapeHtml(body.job_status)}\n`;
-    html += `YES: ${body.summary_counts.yes}  PARTIALLY: ${body.summary_counts.partially}  NO: ${body.summary_counts.no}\n\n`;
-    resultEl.innerHTML = escapeHtml(html) + '<div class="actions">';
-    if (body.pdf_download_url) {
-      resultEl.innerHTML += `<a class="button-link" href="${escapeHtml(body.pdf_download_url)}">Download PDF</a>`;
-    }
-    if (body.xlsx_download_url) {
-      resultEl.innerHTML += `<a class="button-link" href="${escapeHtml(body.xlsx_download_url)}">Download XLSX (internal)</a>`;
-    }
-    if (body.job_status === "completed") {
-      resultEl.innerHTML += '<button type="button" id="summarize-button">Summarize</button>';
-    }
-    resultEl.innerHTML += "</div>";
-    if (body.error_message) {
-      resultEl.innerHTML += `<div style="color:#b00">${escapeHtml(body.error_message)}</div>`;
-    }
-    const summarizeButton = document.getElementById("summarize-button");
-    if (summarizeButton) {
-      summarizeButton.addEventListener("click", () => summarizeJob(summarizeButton));
-    }
+    setSteps(body.job_status === "completed" ? "done" : "export");
+    showResult("Report generated.", renderReport(body));
+    document.querySelectorAll(".summary-action").forEach((summaryButton) => {
+      summaryButton.addEventListener("click", () => summarizeJob(summaryButton, summaryButton.dataset.language || "en"));
+    });
   } catch (err) {
-    resultEl.textContent = "Request failed: " + err;
+    setSteps("upload");
+    showAlert(`Request failed: ${err}`, "error");
   } finally {
-    submitButton.disabled = false;
-    submitButton.textContent = "Generate compliance report";
+    generateButton.disabled = false;
+    generateButton.innerHTML = `${icon("download")} Generate compliance report`;
+    loadingBar.classList.remove("is-visible");
   }
 });
+
+loadHealth();
 </script>
 </body>
 </html>
