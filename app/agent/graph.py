@@ -107,7 +107,7 @@ def build_compliance_graph(
     # ---- parse_customer_document + extract_requirements (combined; see module docstring) ----
     def extract_requirements_node(state: ComplianceState) -> ComplianceState:
         try:
-            requirements = extract_requirements(state["source_path"], state["source_filename"])
+            requirements, coverage = extract_requirements(state["source_path"], state["source_filename"])
         except Exception as exc:
             logger.exception("Requirement extraction failed for job %s", state.get("job_id"))
             return {
@@ -121,7 +121,11 @@ def build_compliance_graph(
                 "status": "failed",
                 "error_message": "No requirements could be extracted from the document",
             }
-        return {**state, "requirements": [r.model_dump() for r in requirements]}
+        return {
+            **state,
+            "requirements": [r.model_dump() for r in requirements],
+            "extraction_warning": coverage.warning(),
+        }
 
     # ---- normalize_and_decompose ----
     def decompose_node(state: ComplianceState) -> ComplianceState:

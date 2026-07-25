@@ -1,4 +1,6 @@
 .env
+.env.*
+openai.md
 .venv/
 venv/
 __pycache__/

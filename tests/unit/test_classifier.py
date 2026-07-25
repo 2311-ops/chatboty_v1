@@ -66,6 +66,51 @@ class TestClassifyClaim:
         result = classify_claim(llm, _claim(), evidence=[sample_evidence])
         assert result.status == "NO"
         assert result.confidence == 0.0
+        # A non-malformed-output failure (network error, auth error, etc.)
+        # should not trigger the temperature-nudge retry - it's a different
+        # failure class and retrying identically is unlikely to help.
+        llm.model_copy.assert_not_called()
+
+    def test_malformed_structured_output_retries_once_and_recovers(self, sample_evidence):
+        llm = MagicMock()
+        structured = MagicMock()
+        structured.invoke.side_effect = Exception(
+            "Error code: 400 - {'error': {'code': 'tool_use_failed', "
+            "'message': 'Failed to call a function. Please adjust your prompt.'}}"
+        )
+        llm.with_structured_output.return_value = structured
+
+        retry_classification = _classification(
+            status="YES", rationale="Recovered.", evidence_indexes=[0], confidence=0.7
+        )
+        nudged_llm = MagicMock()
+        nudged_structured = MagicMock()
+        nudged_structured.invoke.return_value = retry_classification
+        nudged_llm.with_structured_output.return_value = nudged_structured
+        llm.model_copy.return_value = nudged_llm
+
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+
+        assert result.status == "YES"
+        llm.model_copy.assert_called_once()
+        nudged_structured.invoke.assert_called_once()
+
+    def test_malformed_structured_output_retry_failure_falls_back_to_conservative_no(self, sample_evidence):
+        llm = MagicMock()
+        structured = MagicMock()
+        structured.invoke.side_effect = Exception("tool_use_failed: repeated field")
+        llm.with_structured_output.return_value = structured
+
+        nudged_llm = MagicMock()
+        nudged_structured = MagicMock()
+        nudged_structured.invoke.side_effect = Exception("tool_use_failed again")
+        nudged_llm.with_structured_output.return_value = nudged_structured
+        llm.model_copy.return_value = nudged_llm
+
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+
+        assert result.status == "NO"
+        assert result.confidence == 0.0
 
     def test_evidence_indexes_out_of_range_are_ignored(self, sample_evidence):
         classification = _classification(

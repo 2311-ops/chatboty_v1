@@ -9,17 +9,21 @@ file on disk is never modified - callers must pass a path to a fresh copy.
 """
 
 import copy
+import logging
 import math
+import re
 from pathlib import Path
 
 import openpyxl
-from openpyxl.styles import Alignment, Font
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.agent.schemas import RequirementAssessment
 from app.compliance.extractor import CustomerRequirement
 from app.output.filenames import escape_formula_injection
+
+logger = logging.getLogger(__name__)
 
 SHEET_NAME = "SYSTEM REQUIREMENTS"
 AUDIT_SHEET_NAME = "_Evidence_Audit"
@@ -29,10 +33,33 @@ _SNO_COL, _REQ_COL, _COMPLIANCE_COL, _COMMENT_COL = 1, 2, 3, 4
 _ROW_HEIGHT_PER_LINE = 15.0
 _MIN_ROW_HEIGHT = 20.0
 
+# Confidence 0.0 almost always just means "no evidence was found at all" -
+# that's already obvious from the comment text, so flagging it adds no new
+# signal. Confidence 1.0 means the model was fully sure. The band in between
+# is where the model found something but was not fully sure - exactly what a
+# reviewer should double-check before relying on the answer.
+_LOW_CONFIDENCE_FILL = PatternFill(start_color="FFF3CD", end_color="FFF3CD", fill_type="solid")
+_LOW_CONFIDENCE_LOWER = 0.0
+_LOW_CONFIDENCE_UPPER = 1.0
+
+
+def _needs_confidence_flag(confidence: float) -> bool:
+    return _LOW_CONFIDENCE_LOWER < confidence < _LOW_CONFIDENCE_UPPER
+
+
+def _comment_with_confidence_flag(comment_text: str, assessment: RequirementAssessment) -> str:
+    if not _needs_confidence_flag(assessment.confidence):
+        return comment_text
+    return f"{comment_text} [AI confidence: {assessment.confidence:.0%} - recommend manual verification.]"
+
 
 def _estimate_lines(text: str, column_width: float | None) -> int:
     chars_per_line = max(10, int((column_width or 40) * 1.05))
     return max(1, math.ceil(len(text) / chars_per_line))
+
+
+def _normalize_for_comparison(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _fill_in_place(
@@ -41,10 +68,18 @@ def _fill_in_place(
     assessments_by_id: dict[str, RequirementAssessment],
 ) -> int:
     """Reuse mode: requirements were extracted from this exact template, so
-    column A/B are already correct - only write C/D."""
+    column A/B are normally already correct and left untouched - only C/D
+    are written. That assumption only holds if the on-disk template's row
+    text still matches what was actually extracted and classified; if the
+    template has drifted since extraction (e.g. rows were manually edited or
+    added after the upload was processed), column B is rewritten from the
+    extracted text so the displayed requirement always matches what was
+    judged, rather than silently showing stale, unrelated text next to a
+    real answer for a different requirement."""
     existing_rows = parse_compliance_template_rows_from_ws(ws)
     existing_by_seq = {r["sequence_number"]: r for r in existing_rows}
     comment_width = ws.column_dimensions["D"].width if "D" in ws.column_dimensions else None
+    req_width = ws.column_dimensions["B"].width if "B" in ws.column_dimensions else None
     max_row = _HEADER_ROW
 
     for req in requirements:
@@ -57,6 +92,21 @@ def _fill_in_place(
         row = row_info["first_row"]
         max_row = max(max_row, row_info["last_row"])
 
+        if _normalize_for_comparison(row_info["text"]) != _normalize_for_comparison(req.normalized_text):
+            logger.warning(
+                "Template row %d (S/No %s) text no longer matches the requirement that was "
+                "actually extracted and classified - rewriting column B from the extracted "
+                "text so the displayed requirement matches the judged one.",
+                row,
+                req.sequence_number,
+            )
+            req_cell = ws.cell(row=row, column=_REQ_COL, value=escape_formula_injection(req.original_text))
+            req_cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+            req_lines = _estimate_lines(req.original_text, req_width)
+            new_req_height = max(_MIN_ROW_HEIGHT, req_lines * _ROW_HEIGHT_PER_LINE)
+            if new_req_height > (ws.row_dimensions[row].height or 0):
+                ws.row_dimensions[row].height = new_req_height
+
         status_cell = ws.cell(row=row, column=_COMPLIANCE_COL, value=assessment.final_status)
         status_cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         existing_font = status_cell.font
@@ -67,12 +117,15 @@ def _fill_in_place(
             italic=existing_font.italic,
             color=existing_font.color,
         )
+        if _needs_confidence_flag(assessment.confidence):
+            status_cell.fill = _LOW_CONFIDENCE_FILL
 
-        comment_text = escape_formula_injection(assessment.customer_comment)
+        escaped_comment = escape_formula_injection(assessment.customer_comment)
+        comment_text = _comment_with_confidence_flag(escaped_comment, assessment)
         comment_cell = ws.cell(row=row, column=_COMMENT_COL, value=comment_text)
         comment_cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
 
-        lines_needed = _estimate_lines(assessment.customer_comment, comment_width)
+        lines_needed = _estimate_lines(comment_text, comment_width)
         new_height = max(_MIN_ROW_HEIGHT, lines_needed * _ROW_HEIGHT_PER_LINE)
         current = ws.row_dimensions[row].height or 0
         if new_height > current:
@@ -83,11 +136,15 @@ def _fill_in_place(
 
 def parse_compliance_template_rows_from_ws(ws: Worksheet) -> list[dict]:
     """Same grouping logic as xlsx_parser.parse_compliance_template_rows, but
-    operating on an already-open worksheet (avoids re-reading the file)."""
+    operating on an already-open worksheet (avoids re-reading the file). Also
+    reconstructs each group's combined text, so callers can detect drift
+    between the on-disk template and what was actually extracted/judged
+    (see _fill_in_place)."""
     rows: list[dict] = []
     current_seq = None
     current_first = None
     current_last = None
+    current_texts: list[str] = []
 
     def flush():
         if current_seq is not None:
@@ -96,11 +153,13 @@ def parse_compliance_template_rows_from_ws(ws: Worksheet) -> list[dict]:
                     "sequence_number": current_seq,
                     "first_row": current_first,
                     "last_row": current_last,
+                    "text": " ".join(t for t in current_texts if t),
                 }
             )
 
     for row in ws.iter_rows(min_row=2, max_col=2):
         seq_cell, text_cell = row[0], row[1]
+        text = str(text_cell.value).strip() if text_cell.value is not None else ""
         if seq_cell.value is None and text_cell.value is None:
             continue
         if seq_cell.value is not None:
@@ -108,7 +167,9 @@ def parse_compliance_template_rows_from_ws(ws: Worksheet) -> list[dict]:
             current_seq = int(seq_cell.value)
             current_first = seq_cell.row
             current_last = seq_cell.row
+            current_texts = [text]
         else:
+            current_texts.append(text)
             current_last = text_cell.row
     flush()
     return rows
@@ -162,15 +223,20 @@ def _fill_fresh(
             italic=existing_font.italic,
             color=existing_font.color,
         )
+        if _needs_confidence_flag(assessment.confidence):
+            status_cell.fill = _LOW_CONFIDENCE_FILL
+
+        escaped_comment = escape_formula_injection(assessment.customer_comment)
+        comment_text = _comment_with_confidence_flag(escaped_comment, assessment)
         comment_cell = ws.cell(
             row=row_index,
             column=_COMMENT_COL,
-            value=escape_formula_injection(assessment.customer_comment),
+            value=comment_text,
         )
         comment_cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
 
         req_lines = _estimate_lines(req.original_text, req_width)
-        comment_lines = _estimate_lines(assessment.customer_comment, comment_width)
+        comment_lines = _estimate_lines(comment_text, comment_width)
         ws.row_dimensions[row_index].height = max(
             _MIN_ROW_HEIGHT, max(req_lines, comment_lines) * _ROW_HEIGHT_PER_LINE
         )

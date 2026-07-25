@@ -30,6 +30,30 @@ _NO_EVIDENCE_FALLBACK = ClaimClassification(
     confidence=0.9,
 )
 
+_MODEL_CALL_FAILED_FALLBACK = ClaimClassification(
+    status="NO",
+    rationale="Automated classification failed for this claim.",
+    supported_capability=None,
+    missing_elements=["Model call failed; treated conservatively as unsupported."],
+    implementation_conditions=[],
+    alternative_solution=None,
+    evidence_indexes=[],
+    confidence=0.0,
+)
+
+# Small models occasionally degenerate into repeating one output field until
+# the response gets truncated mid-JSON and fails to parse (observed with
+# llama-3.1-8b-instant on Groq: "tool_use_failed", repeated
+# "supported_capability" values). At temperature=0 a blind retry of the exact
+# same prompt tends to reproduce the same degenerate output, so the one retry
+# below nudges temperature up to break the repetition loop instead.
+_MALFORMED_OUTPUT_RETRY_TEMPERATURE = 0.4
+
+
+def _is_malformed_structured_output(exc: Exception) -> bool:
+    text = str(exc)
+    return "tool_use_failed" in text or "Failed to call a function" in text
+
 
 def _format_evidence_block(evidence: list[EvidenceReference]) -> str:
     if not evidence:
@@ -94,22 +118,33 @@ def classify_claim(
             "return an empty evidence_indexes list and status NO or PARTIALLY as "
             "appropriate."
         )
+        messages = [("system", RUNTIME_SYSTEM_PROMPT), ("user", user_prompt)]
         try:
-            classification = invoke_with_quota_pacing(
-                lambda: structured.invoke([("system", RUNTIME_SYSTEM_PROMPT), ("user", user_prompt)])
-            )
-        except Exception:
-            logger.exception("Classification call failed for claim %s", claim.claim_id)
-            classification = ClaimClassification(
-                status="NO",
-                rationale="Automated classification failed for this claim.",
-                supported_capability=None,
-                missing_elements=["Model call failed; treated conservatively as unsupported."],
-                implementation_conditions=[],
-                alternative_solution=None,
-                evidence_indexes=[],
-                confidence=0.0,
-            )
+            classification = invoke_with_quota_pacing(lambda: structured.invoke(messages))
+        except Exception as exc:
+            if _is_malformed_structured_output(exc):
+                logger.warning(
+                    "Classification call for claim %s returned malformed structured output; "
+                    "retrying once with adjusted sampling.",
+                    claim.claim_id,
+                )
+                try:
+                    # A rebound Runnable can't be guaranteed to forward
+                    # temperature through a with_structured_output() chain,
+                    # so build a real copy of the chat model with the field
+                    # overridden instead (pydantic model_copy preserves the
+                    # concrete class, so with_structured_output still works).
+                    nudged_llm = llm.model_copy(update={"temperature": _MALFORMED_OUTPUT_RETRY_TEMPERATURE})
+                    nudged_structured = with_structured_output(nudged_llm, ClaimClassification)
+                    classification = invoke_with_quota_pacing(lambda: nudged_structured.invoke(messages))
+                except Exception:
+                    logger.exception(
+                        "Retry after malformed structured output also failed for claim %s", claim.claim_id
+                    )
+                    classification = _MODEL_CALL_FAILED_FALLBACK
+            else:
+                logger.exception("Classification call failed for claim %s", claim.claim_id)
+                classification = _MODEL_CALL_FAILED_FALLBACK
 
     evidence_indexes = _coerce_evidence_indexes(classification.evidence_indexes, len(evidence))
     cited_evidence = [evidence[i] for i in evidence_indexes]

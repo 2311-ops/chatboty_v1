@@ -8,6 +8,7 @@ re-derived, per the template-preservation rule.
 
 import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.agent.schemas import CustomerRequirement
@@ -15,11 +16,66 @@ from app.ingestion.docx_parser import parse_docx
 from app.ingestion.pdf_parser import page_text_without_boilerplate, parse_pdf
 from app.ingestion.xlsx_parser import parse_compliance_template_rows, parse_generic_xlsx
 
+
+@dataclass
+class ExtractionCoverage:
+    """Signals whether extraction plausibly captured the whole requirements
+    section, so a truncation bug (like the one that shipped for a while - see
+    git history) surfaces immediately instead of silently dropping content."""
+
+    requirement_count: int
+    start_boundary_found: bool
+    end_boundary_hit: bool
+    last_source_page: int | None
+    total_pages: int | None
+
+    def warning(self) -> str | None:
+        if not self.requirement_count:
+            return None
+        if self.total_pages is not None and self.last_source_page is not None and not self.end_boundary_hit:
+            pages_short = self.total_pages - self.last_source_page
+            if pages_short > 2:
+                return (
+                    f"Extraction stopped at page {self.last_source_page} of {self.total_pages} "
+                    "without finding a clear end-of-requirements heading (e.g. price schedule, "
+                    "evaluation criteria). Content near the end of the document may not have been "
+                    "captured - review the source document to confirm nothing important was missed."
+                )
+        if not self.start_boundary_found:
+            return (
+                "No 'System Requirements' or 'Technical Specification' heading was found in this "
+                "document, so the entire document was scanned for numbered clauses. Compare the "
+                "extracted requirement count against the source document to confirm this looks complete."
+            )
+        return None
+
 _CLAUSE_RE = re.compile(r"^(\d+(?:\.\d+){0,3})\.?\s+(\S.*)$")
 _TOP_LEVEL_ALLCAPS_RE = re.compile(r"^\d+\.\s+[A-Z][A-Z0-9 ,/&\-]{4,79}$")
+# Some source documents render a sub-clause number on its own line, with the
+# heading text on the following line (e.g. "2.1." then "Project Overview" as
+# two separate lines) instead of "2.1. Project Overview" on one line. Require
+# at least one dot (depth >= 2) so this never matches a bare top-level number
+# or an isolated digit that happens to appear in table/spec content.
+_BARE_CLAUSE_NUMBER_RE = re.compile(r"^(\d+\.\d+(?:\.\d+){0,2})\.?$")
 
-_DEFAULT_SECTION_START_HINTS = ("SYSTEM REQUIREMENTS",)
-_DEFAULT_SECTION_END_HINTS = ("WARRANTY", "PRICE SCHEDULE", "COMMERCIAL", "PAYMENT TERMS")
+_DEFAULT_SECTION_START_HINTS = ("SYSTEM REQUIREMENTS", "TECHNICAL SPECIFICATION")
+_DEFAULT_SECTION_END_HINTS = (
+    "PRICE SCHEDULE",
+    "PAYMENT TERMS",
+    "EVALUATION AND QUALIFICATION CRITERIA",
+    "EVALUATION CRITERIA",
+)
+# Boundary hints only count on short, heading-like lines - a long body sentence
+# that happens to contain a hint word (e.g. "...must be commercially supported..."
+# matching a "COMMERCIAL" hint) must never be mistaken for a section header.
+_BOUNDARY_HEADING_MAX_CHARS = 80
+
+
+def _matches_boundary(line: str, hints: tuple[str, ...]) -> bool:
+    if len(line) > _BOUNDARY_HEADING_MAX_CHARS:
+        return False
+    upper = line.upper()
+    return any(hint in upper for hint in hints)
 
 
 class SectionStack:
@@ -72,7 +128,7 @@ def _make_requirement(
 
 def _extract_from_lines(
     lines_with_pages: list[tuple[str, int | None]], source_file: str
-) -> list[CustomerRequirement]:
+) -> tuple[list[CustomerRequirement], ExtractionCoverage]:
     """Shared clause-grouping logic for PDF and DOCX line streams: a numbered
     clause line starts a new requirement; subsequent unnumbered lines
     (including bullets) are continuation text of that requirement."""
@@ -80,14 +136,16 @@ def _extract_from_lines(
     stack = SectionStack()
 
     in_section = False
+    end_boundary_hit = False
     found_any_boundary = any(
-        any(hint in line.upper() for hint in _DEFAULT_SECTION_START_HINTS) for line, _ in lines_with_pages
+        _matches_boundary(line, _DEFAULT_SECTION_START_HINTS) for line, _ in lines_with_pages
     )
 
     current_lines: list[str] = []
     current_number: str | None = None
     current_page: int | None = None
     current_parent: str | None = None
+    pending_number: str | None = None
     sequence = 0
 
     def flush():
@@ -109,13 +167,32 @@ def _extract_from_lines(
         current_page = None
 
     for line, page in lines_with_pages:
-        upper = line.upper()
         if found_any_boundary and not in_section:
-            if any(hint in upper for hint in _DEFAULT_SECTION_START_HINTS):
+            if _matches_boundary(line, _DEFAULT_SECTION_START_HINTS):
                 in_section = True
             continue
-        if in_section and any(hint in upper for hint in _DEFAULT_SECTION_END_HINTS):
+        if in_section and _matches_boundary(line, _DEFAULT_SECTION_END_HINTS):
+            end_boundary_hit = True
             break
+
+        if pending_number is not None:
+            # Previous line was a bare clause number (e.g. "2.1.") whose
+            # heading text the source document rendered on this next line.
+            merged = f"{pending_number}. {line}"
+            flush()
+            current_number = pending_number
+            depth = _clause_depth(current_number)
+            current_parent = stack.parent_for(depth)
+            stack.push(depth, merged)
+            current_lines = [merged]
+            current_page = page
+            pending_number = None
+            continue
+
+        bare_match = _BARE_CLAUSE_NUMBER_RE.match(line)
+        if bare_match:
+            pending_number = bare_match.group(1)
+            continue
 
         match = _CLAUSE_RE.match(line)
         if match:
@@ -140,10 +217,18 @@ def _extract_from_lines(
             current_lines.append(line)
 
     flush()
-    return requirements
+    last_source_page = requirements[-1].source_page if requirements else None
+    coverage = ExtractionCoverage(
+        requirement_count=len(requirements),
+        start_boundary_found=found_any_boundary,
+        end_boundary_hit=end_boundary_hit,
+        last_source_page=last_source_page,
+        total_pages=None,
+    )
+    return requirements, coverage
 
 
-def extract_from_pdf(path: str, source_filename: str) -> list[CustomerRequirement]:
+def extract_from_pdf(path: str, source_filename: str) -> tuple[list[CustomerRequirement], ExtractionCoverage]:
     parsed = parse_pdf(path)
     lines_with_pages: list[tuple[str, int | None]] = []
     for page in parsed.pages:
@@ -154,59 +239,72 @@ def extract_from_pdf(path: str, source_filename: str) -> list[CustomerRequiremen
             line = line.strip()
             if line:
                 lines_with_pages.append((line, page.page_number))
-    return _extract_from_lines(lines_with_pages, source_filename)
+    requirements, coverage = _extract_from_lines(lines_with_pages, source_filename)
+    coverage.total_pages = len(parsed.pages)
+    return requirements, coverage
 
 
-def extract_from_docx(path: str, source_filename: str) -> list[CustomerRequirement]:
+def extract_from_docx(path: str, source_filename: str) -> tuple[list[CustomerRequirement], ExtractionCoverage]:
     parsed = parse_docx(path)
     lines_with_pages = [(block.text, None) for block in parsed.blocks]
     return _extract_from_lines(lines_with_pages, source_filename)
 
 
-def extract_from_xlsx(path: str, source_filename: str) -> list[CustomerRequirement]:
+def extract_from_xlsx(path: str, source_filename: str) -> tuple[list[CustomerRequirement], ExtractionCoverage]:
     """Prefer the Ethiopia compliance-template layout (pre-curated requirement
-    text); fall back to generic column detection for other workbooks."""
+    text); fall back to generic column detection for other workbooks. A full
+    worksheet read has no truncation risk the way section-boundary scanning
+    of a PDF/DOCX does, so coverage is trivially complete here."""
     template_rows = parse_compliance_template_rows(path)
     if template_rows:
-        requirements = []
-        for row in template_rows:
-            requirements.append(
-                CustomerRequirement(
-                    requirement_id=str(uuid.uuid4()),
-                    sequence_number=row.sequence_number,
-                    section_number=row.section_number,
-                    parent_section=None,
-                    original_text=row.combined_text,
-                    normalized_text=re.sub(r"\s+", " ", row.combined_text).strip(),
-                    source_file=source_filename,
-                    source_page=None,
-                    source_sheet=row.sheet_name,
-                    source_cell=f"A{row.first_row}:B{row.last_row}",
-                    atomic_claims=[],
-                )
+        requirements = [
+            CustomerRequirement(
+                requirement_id=str(uuid.uuid4()),
+                sequence_number=row.sequence_number,
+                section_number=row.section_number,
+                parent_section=None,
+                original_text=row.combined_text,
+                normalized_text=re.sub(r"\s+", " ", row.combined_text).strip(),
+                source_file=source_filename,
+                source_page=None,
+                source_sheet=row.sheet_name,
+                source_cell=f"A{row.first_row}:B{row.last_row}",
+                atomic_claims=[],
             )
-        return requirements
+            for row in template_rows
+        ]
+    else:
+        parsed = parse_generic_xlsx(path)
+        requirements = [
+            CustomerRequirement(
+                requirement_id=str(uuid.uuid4()),
+                sequence_number=r.sequence_number,
+                section_number=None,
+                parent_section=None,
+                original_text=r.text,
+                normalized_text=re.sub(r"\s+", " ", r.text).strip(),
+                source_file=source_filename,
+                source_page=None,
+                source_sheet=r.sheet_name,
+                source_cell=r.cell,
+                atomic_claims=[],
+            )
+            for r in parsed.requirements
+        ]
 
-    parsed = parse_generic_xlsx(path)
-    return [
-        CustomerRequirement(
-            requirement_id=str(uuid.uuid4()),
-            sequence_number=r.sequence_number,
-            section_number=None,
-            parent_section=None,
-            original_text=r.text,
-            normalized_text=re.sub(r"\s+", " ", r.text).strip(),
-            source_file=source_filename,
-            source_page=None,
-            source_sheet=r.sheet_name,
-            source_cell=r.cell,
-            atomic_claims=[],
-        )
-        for r in parsed.requirements
-    ]
+    coverage = ExtractionCoverage(
+        requirement_count=len(requirements),
+        start_boundary_found=True,
+        end_boundary_hit=True,
+        last_source_page=None,
+        total_pages=None,
+    )
+    return requirements, coverage
 
 
-def extract_requirements(path: str, original_filename: str) -> list[CustomerRequirement]:
+def extract_requirements(
+    path: str, original_filename: str
+) -> tuple[list[CustomerRequirement], ExtractionCoverage]:
     suffix = Path(original_filename).suffix.lower()
     if suffix == ".pdf":
         return extract_from_pdf(path, original_filename)

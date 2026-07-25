@@ -7,6 +7,29 @@ services:
       - "${PORT:-8000}:8000"
     env_file:
       - .env
+      # Gitignored (.env.* pattern). Holds LLM_PROVIDER=openai + OPENAI_API_KEY
+      # for testing the OpenAI path without touching the tracked .env or
+      # committing a real key anywhere. Delete this file (and this line) to
+      # fall back to whatever provider .env resolves to.
+      - .env.openai
+    environment:
+      # Overrides for retrieval-quality testing - take precedence over .env.
+      # Remove this block (or fold the values into .env) once you've decided
+      # whether these should be the permanent settings.
+      RETRIEVAL_TOP_K: "6"
+      # Decomposition (splitting each requirement into several atomic claims,
+      # each needing its own classify call) measurably improved evidence
+      # recall on real tender rows, but at up to ~9 paced LLM calls per
+      # requirement it made report generation take 2-3+ minutes per row.
+      # Disabled for now to prioritize speed - re-enable once call batching
+      # or a paid tier removes the per-call pacing cost.
+      LLM_DECOMPOSITION_ENABLED: "false"
+      # Comment synthesis is a full extra LLM call per requirement just to
+      # rephrase the deterministic template comment into nicer prose. The
+      # deterministic fallback (already used all day whenever a synthesis
+      # call failed) is still evidence-cited and readable, so this is a
+      # near-free speed win.
+      LLM_COMMENT_SYNTHESIS_ENABLED: "false"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5).status == 200 else 1)"]

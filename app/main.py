@@ -99,10 +99,37 @@ async def lifespan(app: FastAPI):
             timeout=settings.gemini_timeout_seconds,
             max_retries=settings.gemini_max_retries,
         )
+    elif settings.llm_provider == "openai":
+        from langchain_openai import ChatOpenAI
+
+        llm = ChatOpenAI(
+            model=settings.openai_model,
+            api_key=settings.openai_api_key,
+            temperature=settings.openai_temperature,
+            max_tokens=settings.openai_max_tokens,
+            timeout=settings.openai_timeout_seconds,
+            max_retries=settings.openai_max_retries,
+        )
+    elif settings.llm_provider == "github_models":
+        # GitHub Models exposes an OpenAI-compatible endpoint, authenticated
+        # with a GitHub PAT (not a normal API key) - reuse ChatOpenAI with a
+        # custom base_url rather than a separate SDK/dependency.
+        from langchain_openai import ChatOpenAI
+
+        llm = ChatOpenAI(
+            model=settings.github_models_model,
+            api_key=settings.github_models_token,
+            base_url=settings.github_models_base_url,
+            temperature=settings.github_models_temperature,
+            max_tokens=settings.github_models_max_tokens,
+            timeout=settings.github_models_timeout_seconds,
+            max_retries=settings.github_models_max_retries,
+        )
     else:
         logger.warning(
             "No LLM API key is set - /api/v1/compliance/generate will return 503 until "
-            "GROQ_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY is configured."
+            "GROQ_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, OPENAI_API_KEY, or "
+            "GITHUB_MODELS_TOKEN is configured."
         )
 
     app.state.settings = settings

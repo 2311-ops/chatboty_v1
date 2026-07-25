@@ -40,6 +40,7 @@ class GenerateResponse(BaseModel):
     xlsx_download_url: str | None
     pdf_validation: dict | None
     error_message: str | None
+    extraction_warning: str | None
 
 
 class JobStatusResponse(BaseModel):
@@ -87,7 +88,9 @@ async def generate_compliance_report(
     if state_app.graph is None:
         raise HTTPException(
             status_code=503,
-            detail="Agent is not ready: GROQ_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY is not configured.",
+            detail="Agent is not ready: no LLM API key is configured "
+            "(GROQ_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, OPENAI_API_KEY, or "
+            "GITHUB_MODELS_TOKEN).",
         )
     if state_app.generate_lock.locked():
         raise HTTPException(
@@ -162,6 +165,7 @@ async def generate_compliance_report(
         xlsx_download_url=f"/api/v1/compliance/{job_id}/xlsx" if result.get("output_xlsx") else None,
         pdf_validation=result.get("pdf_validation"),
         error_message=result.get("error_message"),
+        extraction_warning=result.get("extraction_warning"),
     )
 
 
@@ -200,7 +204,9 @@ async def _summarize_job(request: Request, job_id: str, language: str = "en") ->
     if state_app.llm is None:
         raise HTTPException(
             status_code=503,
-            detail="Agent is not ready: GROQ_API_KEY, ANTHROPIC_API_KEY, or GOOGLE_API_KEY is not configured.",
+            detail="Agent is not ready: no LLM API key is configured "
+            "(GROQ_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, OPENAI_API_KEY, or "
+            "GITHUB_MODELS_TOKEN).",
         )
 
     assessments = jobs_repo.get_requirement_assessment_models(state_app.conn, job_id)

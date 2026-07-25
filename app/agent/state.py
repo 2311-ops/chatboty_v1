@@ -22,6 +22,7 @@ class ComplianceState(TypedDict, total=False):
 
     requirements: list[dict[str, Any]]
     assessments: list[dict[str, Any]]
+    extraction_warning: str | None
 
     output_xlsx: str | None
     output_pdf: str | None

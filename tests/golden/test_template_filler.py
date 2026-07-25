@@ -37,7 +37,7 @@ def _fixture_assessments(requirements) -> list[RequirementAssessment]:
 class TestFillComplianceTemplate:
     def test_original_template_is_never_modified(self, tmp_path):
         original_hash = sha256_file(_TEMPLATE_PATH)
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
 
         output_path = tmp_path / "output.xlsx"
@@ -46,7 +46,7 @@ class TestFillComplianceTemplate:
         assert sha256_file(_TEMPLATE_PATH) == original_hash
 
     def test_preserves_all_original_sheets(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -56,7 +56,7 @@ class TestFillComplianceTemplate:
         assert original_sheets.issubset(output_sheets)
 
     def test_four_column_headers_unchanged(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -66,7 +66,7 @@ class TestFillComplianceTemplate:
         assert header == ["S/No.", "SYSTEM REQUIREMENTS", "Compliance", "Comments"]
 
     def test_compliance_values_are_uppercase_and_valid(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -82,7 +82,7 @@ class TestFillComplianceTemplate:
         assert all(s == s.upper() for s in seen_statuses)
 
     def test_every_requirement_row_has_a_comment(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -97,7 +97,7 @@ class TestFillComplianceTemplate:
         assert comment_count == len(requirements)
 
     def test_hidden_audit_sheet_stays_hidden(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -107,7 +107,7 @@ class TestFillComplianceTemplate:
         assert wb[AUDIT_SHEET_NAME].sheet_state == "hidden"
 
     def test_print_area_and_repeating_header(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
@@ -121,9 +121,10 @@ class TestFillComplianceTemplate:
         assert ws.page_setup.fitToWidth == 1
 
     def test_formula_injection_is_escaped_in_comments(self, tmp_path):
-        requirements = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
+        requirements, _coverage = extract_from_xlsx(str(_TEMPLATE_PATH), "Ethiopia tender.xlsx")
         assessments = _fixture_assessments(requirements)
         assessments[0].customer_comment = "=cmd|'/c calc'!A1"
+        assessments[0].confidence = 1.0  # avoid the confidence-flag suffix, out of scope for this test
         output_path = tmp_path / "output.xlsx"
         fill_compliance_template(_TEMPLATE_PATH, requirements, assessments, output_path)
 

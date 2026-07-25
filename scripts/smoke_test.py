@@ -125,8 +125,10 @@ def run_with_fixtures(settings, manifest) -> int:
     print("Live semantic compliance classification was NOT tested in this run.\n")
 
     source_path = settings.template_path
-    requirements = extract_requirements(str(source_path), source_path.name)
+    requirements, coverage = extract_requirements(str(source_path), source_path.name)
     print(f"Requirements extracted: {len(requirements)}")
+    if coverage.warning():
+        print(f"Extraction coverage warning: {coverage.warning()}")
 
     assessments = [_fixture_assessment(r, i) for i, r in enumerate(requirements)]
 
