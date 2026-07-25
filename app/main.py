@@ -132,11 +132,34 @@ async def lifespan(app: FastAPI):
             "GITHUB_MODELS_TOKEN is configured."
         )
 
+    # Dedicated Gemini client for /api/v1/knowledge/search's answer synthesis.
+    # Deliberately independent of settings.llm_provider (which may resolve to
+    # Groq for report generation) - this feature always requires its own
+    # GOOGLE_API_KEY and never falls back to another provider.
+    search_llm = None
+    if settings.google_api_key and settings.google_api_key.strip():
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        search_llm = ChatGoogleGenerativeAI(
+            model=settings.gemini_model,
+            google_api_key=settings.google_api_key,
+            temperature=settings.gemini_temperature,
+            max_tokens=settings.gemini_max_tokens,
+            timeout=settings.gemini_timeout_seconds,
+            max_retries=settings.gemini_max_retries,
+        )
+    else:
+        logger.warning(
+            "GOOGLE_API_KEY not set - /api/v1/knowledge/search will return raw excerpts "
+            "only, without a synthesized answer."
+        )
+
     app.state.settings = settings
     app.state.manifest_result = manifest
     app.state.conn = conn
     app.state.embedder = embedder
     app.state.llm = llm
+    app.state.search_llm = search_llm
     app.state.prompt_version = PROMPT_VERSION
     app.state.graph = None
     app.state.generate_lock = asyncio.Lock()

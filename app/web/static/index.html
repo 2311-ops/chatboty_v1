@@ -1009,7 +1009,7 @@
         <div class="panel-header">
           <div>
             <h2 id="knowledge-search-title" class="panel-title">Ask the knowledge base</h2>
-            <p class="panel-copy">Search trusted manuals directly on a live call - no report, no LLM call.</p>
+            <p class="panel-copy">Search trusted manuals directly on a live call - no report needed.</p>
           </div>
         </div>
         <div class="panel-body">
@@ -1298,10 +1298,11 @@ async function loadReviewQueue(jobId) {
 }
 
 function renderKnowledgeResults(body) {
+  const answerBlock = body.answer ? `<div class="alert">${escapeHtml(body.answer)}</div>` : "";
   if (!body.results || !body.results.length) {
-    return `<div class="alert">No matching evidence found for "${escapeHtml(body.query)}".</div>`;
+    return answerBlock || `<div class="alert">No matching evidence found for "${escapeHtml(body.query)}".</div>`;
   }
-  return body.results.map((r) => `
+  return answerBlock + body.results.map((r) => `
     <div class="record-card">
       <div class="record-card-head">
         <strong>${escapeHtml(r.source_file)}</strong>

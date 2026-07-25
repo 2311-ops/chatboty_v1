@@ -154,6 +154,10 @@ remain `YES`, `PARTIALLY`, and `NO`.
 - `GET /` - service info.
 - `GET /health` - readiness checks.
 - `GET /api/v1/knowledge/status` - indexed knowledge status.
+- `GET /api/v1/knowledge/search?q=...` - self-serve manual search for a sales
+  rep on a live call. Always returns trusted excerpts; also returns a
+  synthesized `answer` when `GOOGLE_API_KEY` is configured (see
+  [Knowledge Base Search](#knowledge-base-search-gemini) below).
 - `POST /api/v1/knowledge/reindex` - admin-only reindex.
 - `POST /api/v1/compliance/generate` - generate report from upload.
 - `GET /api/v1/compliance/{job_id}` - job status.
@@ -194,6 +198,28 @@ RETRIEVAL_TOP_K=3
 `LLM_SUMMARY_SYNTHESIS_ENABLED=false` means the app uses a deterministic local
 summary fallback. Arabic still works in this mode. Set it to `true` if you want
 the LLM to write richer summaries.
+
+## Knowledge Base Search (Gemini)
+
+`GET /api/v1/knowledge/search` lets a sales rep look something up in the
+trusted manuals mid-call, without generating a full report. Retrieval
+(lexical + semantic hybrid search over trusted manuals only) always runs and
+is always returned as `results`.
+
+Answer synthesis is separate from report generation and uses its own
+dedicated client:
+
+```env
+GOOGLE_API_KEY=your_real_gemini_key_here
+```
+
+- Requires `GOOGLE_API_KEY` specifically - it does not fall back to Groq,
+  Anthropic, OpenAI, or GitHub Models, even if one of those is configured for
+  report generation via `LLM_PROVIDER`.
+- If `GOOGLE_API_KEY` is not set, the endpoint still works and returns
+  `answer: null` with the raw excerpts - it never errors out.
+- Uses the existing `GEMINI_MODEL`, `GEMINI_TEMPERATURE`, etc. settings from
+  [LLM Configuration](#llm-configuration).
 
 ## Local Development
 
@@ -246,3 +272,7 @@ git diff --cached --name-only
 - Hardware datasheet ingestion is prepared as a folder convention but does not
   yet have a dedicated loader.
 - A production deployment should use a background job queue.
+
+## Demo: Knowledge Base Search
+
+Does Symbiot support NB-IoT communication?
