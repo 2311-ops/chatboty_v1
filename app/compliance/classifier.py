@@ -56,6 +56,26 @@ def _is_malformed_structured_output(exc: Exception) -> bool:
     return "tool_use_failed" in text or "Failed to call a function" in text
 
 
+# Some models (observed with llama-3.1-8b-instant on Groq: ~35% of rows in a
+# 55-row test) self-report confidence=0.0 on legitimate, evidence-backed
+# classifications - not just on genuine failures - which flattens the
+# confidence-sorted review queue into noise since a real failure and a
+# merely-under-confident real answer become indistinguishable. This floor,
+# derived from retrieval quality (not the model's own self-report), only
+# ever raises a suspiciously-low confidence toward what the evidence itself
+# supports; it never lowers a confidence the model reported honestly, and it
+# stays at 0.0 - the correct "needs review" signal - whenever no evidence was
+# cited at all (which is exactly the case for a genuine model-call failure).
+_EVIDENCE_CONFIDENCE_FLOOR_WEIGHT = 0.6
+
+
+def _evidence_confidence_floor(cited_evidence: list[EvidenceReference]) -> float:
+    if not cited_evidence:
+        return 0.0
+    mean_relevance = sum(e.relevance_score for e in cited_evidence) / len(cited_evidence)
+    return mean_relevance * _EVIDENCE_CONFIDENCE_FLOOR_WEIGHT
+
+
 def _format_evidence_block(evidence: list[EvidenceReference]) -> str:
     if not evidence:
         return "No evidence was retrieved for this claim."
@@ -173,6 +193,8 @@ def classify_claim(
                 "not an official trusted manual."
             )
 
+    confidence = max(classification.confidence, _evidence_confidence_floor(cited_evidence))
+
     return AtomicAssessment(
         claim_id=claim.claim_id,
         status=status,
@@ -182,5 +204,5 @@ def classify_claim(
         implementation_conditions=_coerce_string_list(classification.implementation_conditions),
         alternative_solution=classification.alternative_solution,
         evidence=cited_evidence,
-        confidence=classification.confidence,
+        confidence=confidence,
     )

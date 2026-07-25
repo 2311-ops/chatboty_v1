@@ -136,6 +136,37 @@ class TestClassifyClaim:
         assert result.missing_elements == ["Missing certificate"]
         assert result.implementation_conditions == []
 
+    def test_low_self_reported_confidence_is_raised_by_strong_cited_evidence(self, sample_evidence):
+        # sample_evidence.relevance_score == 0.9, so the floor is 0.9 * 0.6 = 0.54,
+        # which should pull a suspiciously-low self-reported 0.0 up to 0.54 - the
+        # exact miscalibration pattern observed with Groq's llama-3.1-8b-instant.
+        classification = _classification(
+            status="NO", rationale="Not documented.", evidence_indexes=[0], confidence=0.0
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+        assert result.confidence == 0.9 * 0.6
+
+    def test_high_self_reported_confidence_is_never_lowered_by_evidence_floor(self, sample_evidence):
+        weak_evidence = sample_evidence.model_copy(update={"relevance_score": 0.1})
+        classification = _classification(
+            status="NO", rationale="Not documented.", evidence_indexes=[0], confidence=0.95
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[weak_evidence])
+        assert result.confidence == 0.95
+
+    def test_no_cited_evidence_keeps_low_self_reported_confidence_unfloored(self, sample_evidence):
+        # The model answered normally (not a call failure) but chose not to cite
+        # any evidence - the floor must stay 0 so this still reads as "needs
+        # review" in the confidence-sorted queue, same as a genuine failure.
+        classification = _classification(
+            status="NO", rationale="Not documented.", evidence_indexes=[], confidence=0.05
+        )
+        llm = _mock_llm(classification)
+        result = classify_claim(llm, _claim(), evidence=[sample_evidence])
+        assert result.confidence == 0.05
+
     def test_stringified_evidence_indexes_are_normalized(self, sample_evidence):
         classification = _classification(
             status="YES",
