@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     # --- Uploads / jobs ---
     max_upload_mb: int = Field(default=50, ge=1, le=500)
     job_retention_days: int = Field(default=30, ge=1, le=3650)
+    # Caps every job to the first N extracted requirements (by document order),
+    # regardless of how many the source document actually contains. None
+    # (unset MAX_REQUIREMENTS_PER_JOB) processes the full document.
+    max_requirements_per_job: int | None = Field(default=24, ge=1)
 
     # --- Retrieval ---
     retrieval_top_k: int = Field(default=10, ge=1, le=50)

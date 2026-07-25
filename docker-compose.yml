@@ -17,12 +17,26 @@ services:
       # Remove this block (or fold the values into .env) once you've decided
       # whether these should be the permanent settings.
       RETRIEVAL_TOP_K: "6"
+      # gpt-4o is the intended provider (more conservative and better-
+      # calibrated confidence scores than Groq's llama-3.1-8b-instant, which
+      # self-reported 0.0 confidence on ~35% of rows in testing - see the
+      # 55-row comparison) - but the OpenAI key in .env.openai currently has
+      # no usable quota (insufficient_quota on every call, confirmed
+      # 2026-07-25). Reverted to Groq until billing is sorted on that account;
+      # switch LLM_PROVIDER back to "openai" once it's fixed.
+      LLM_PROVIDER: "groq"
+      # Substituted from docker compose's own .env-based variable
+      # substitution (not the env_file directive above) - never a literal
+      # key in this tracked file.
+      GROQ_API_KEY: "${GROQ_API_KEY}"
+      OPENAI_MODEL: "gpt-4o"
       # Decomposition (splitting each requirement into several atomic claims,
       # each needing its own classify call) measurably improved evidence
       # recall on real tender rows, but at up to ~9 paced LLM calls per
       # requirement it made report generation take 2-3+ minutes per row.
-      # Disabled for now to prioritize speed - re-enable once call batching
-      # or a paid tier removes the per-call pacing cost.
+      # Also confirmed (GitHub Models comparison run) to push the aggregate
+      # status toward PARTIALLY via the strict AND rule in aggregate_status() -
+      # not a pure accuracy win. Disabled again for speed.
       LLM_DECOMPOSITION_ENABLED: "false"
       # Comment synthesis is a full extra LLM call per requirement just to
       # rephrase the deterministic template comment into nicer prose. The

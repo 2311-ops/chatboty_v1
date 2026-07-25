@@ -124,10 +124,22 @@ def build_compliance_graph(
                 "status": "failed",
                 "error_message": "No requirements could be extracted from the document",
             }
+
+        warnings = [w for w in (coverage.warning(),) if w]
+        limit = settings.max_requirements_per_job
+        if limit is not None and len(requirements) > limit:
+            total = len(requirements)
+            requirements = requirements[:limit]
+            warnings.append(
+                f"Only the first {limit} of {total} extracted requirements were processed "
+                f"(MAX_REQUIREMENTS_PER_JOB={limit}). Requirements {limit + 1}-{total} were not "
+                "evaluated - raise or unset MAX_REQUIREMENTS_PER_JOB to process the full document."
+            )
+
         return {
             **state,
             "requirements": [r.model_dump() for r in requirements],
-            "extraction_warning": coverage.warning(),
+            "extraction_warning": " ".join(warnings) or None,
         }
 
     # ---- normalize_and_decompose ----
