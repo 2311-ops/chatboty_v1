@@ -26,6 +26,9 @@ _ALLOWED_EVIDENCE_NAMESPACES = {
     TrustNamespace.TRUSTED_PRODUCT_KNOWLEDGE,
     TrustNamespace.APPROVED_COMPANY_COMMITMENTS,
     TrustNamespace.PRIOR_ASSESSMENT_EXAMPLES,
+    # Allowed as cited evidence (not a namespace-leakage violation), but never
+    # sufficient alone for YES - that's enforced in classify_claim(), not here.
+    TrustNamespace.COMPANY_BACKGROUND,
 }
 
 

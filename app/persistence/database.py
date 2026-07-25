@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS requirement_assessments (
     original_text TEXT,
     final_status TEXT,
     customer_comment TEXT,
+    requirement_category TEXT NOT NULL DEFAULT 'software',
     atomic_assessments TEXT,
     evidence TEXT,
     confidence REAL,
@@ -111,6 +112,18 @@ CREATE TABLE IF NOT EXISTS requirement_assessments (
     PRIMARY KEY (job_id, requirement_id)
 );
 """
+
+
+def _ensure_requirement_category_column(conn: sqlite3.Connection) -> None:
+    """CREATE TABLE IF NOT EXISTS does not alter a table that already exists
+    on disk from before this column was added - add it explicitly for
+    databases created by an older version of this schema."""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(requirement_assessments)")}
+    if "requirement_category" not in columns:
+        conn.execute(
+            "ALTER TABLE requirement_assessments ADD COLUMN requirement_category "
+            "TEXT NOT NULL DEFAULT 'software'"
+        )
 
 
 def _load_vec_extension(conn: sqlite3.Connection) -> None:
@@ -128,6 +141,7 @@ def connect(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(_SCHEMA)
+    _ensure_requirement_category_column(conn)
     conn.execute(
         f"CREATE VIRTUAL TABLE IF NOT EXISTS chunks_vec USING "
         f"vec0(chunk_id TEXT PRIMARY KEY, embedding FLOAT[{EMBEDDING_DIM}])"

@@ -80,12 +80,13 @@ def save_requirement_assessments(
                 """
                 INSERT INTO requirement_assessments (
                     job_id, requirement_id, sequence_number, original_text, final_status,
-                    customer_comment, atomic_assessments, evidence, confidence,
-                    reviewer_flags, prompt_version, knowledge_manifest_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    customer_comment, requirement_category, atomic_assessments, evidence,
+                    confidence, reviewer_flags, prompt_version, knowledge_manifest_version
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(job_id, requirement_id) DO UPDATE SET
                     final_status=excluded.final_status,
                     customer_comment=excluded.customer_comment,
+                    requirement_category=excluded.requirement_category,
                     atomic_assessments=excluded.atomic_assessments,
                     evidence=excluded.evidence,
                     confidence=excluded.confidence,
@@ -98,6 +99,7 @@ def save_requirement_assessments(
                     a.original_text,
                     a.final_status,
                     a.customer_comment,
+                    a.requirement_category,
                     dumps([x.model_dump() for x in a.atomic_assessments]),
                     dumps([x.model_dump() for x in a.evidence]),
                     a.confidence,
@@ -127,6 +129,7 @@ def get_requirement_assessment_models(
                 original_text=row["original_text"] or "",
                 final_status=row["final_status"],
                 customer_comment=row["customer_comment"] or "",
+                requirement_category=row["requirement_category"] or "software",
                 atomic_assessments=[
                     AtomicAssessment.model_validate(item)
                     for item in (loads(row["atomic_assessments"]) or [])
@@ -150,12 +153,21 @@ def get_requirement_assessment_models(
 def summarize(assessments: list[RequirementAssessment]) -> SummaryCounts:
     counts = SummaryCounts(total_requirements=len(assessments))
     for a in assessments:
+        in_scope = a.requirement_category == "software"
         if a.final_status == "YES":
             counts.yes += 1
+            if in_scope:
+                counts.software_scope_yes += 1
         elif a.final_status == "PARTIALLY":
             counts.partially += 1
+            if in_scope:
+                counts.software_scope_partially += 1
         else:
             counts.no += 1
+            if in_scope:
+                counts.software_scope_no += 1
+        if not in_scope:
+            counts.out_of_scope_count += 1
     return counts
 
 

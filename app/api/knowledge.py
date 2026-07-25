@@ -1,16 +1,29 @@
-"""GET /api/v1/knowledge/status and POST /api/v1/knowledge/reindex (admin-only)."""
+"""GET /api/v1/knowledge/status, GET /api/v1/knowledge/search, and
+POST /api/v1/knowledge/reindex (admin-only)."""
 
 import logging
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from app.agent.schemas import TrustNamespace
 from app.ingestion.facts_loader import reindex_approved_facts
 from app.ingestion.indexer import reindex_manuals
 from app.ingestion.manifest import build_manifest
+from app.retrieval.hybrid_search import hybrid_search
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/knowledge", tags=["knowledge"])
+
+# Same trusted namespaces the compliance classifier retrieves against
+# (app/agent/graph.py _RETRIEVAL_NAMESPACES) - a manual search must never
+# surface customer-job documents as if they were approved product evidence.
+_SEARCH_NAMESPACES = [
+    TrustNamespace.TRUSTED_PRODUCT_KNOWLEDGE.value,
+    TrustNamespace.APPROVED_COMPANY_COMMITMENTS.value,
+    TrustNamespace.PRIOR_ASSESSMENT_EXAMPLES.value,
+    TrustNamespace.COMPANY_BACKGROUND.value,
+]
 
 
 class ManifestEntryResponse(BaseModel):
@@ -30,6 +43,7 @@ class KnowledgeStatusResponse(BaseModel):
     manifest_version: str
     missing_files: list[str]
     manuals: list[ManifestEntryResponse]
+    background: list[ManifestEntryResponse]
     template: ManifestEntryResponse | None
     reference_input: ManifestEntryResponse | None
 
@@ -58,8 +72,57 @@ async def knowledge_status(request: Request) -> KnowledgeStatusResponse:
         manifest_version=manifest.manifest_version,
         missing_files=manifest.missing_files,
         manuals=[_to_response(m) for m in manifest.manuals],
+        background=[_to_response(m) for m in manifest.background],
         template=_to_response(manifest.template),
         reference_input=_to_response(manifest.reference_input),
+    )
+
+
+class SearchResultResponse(BaseModel):
+    source_file: str
+    page_number: int | None
+    section: str | None
+    excerpt: str
+    score: float
+    trust_namespace: str
+
+
+class KnowledgeSearchResponse(BaseModel):
+    query: str
+    results: list[SearchResultResponse]
+
+
+@router.get("/search", response_model=KnowledgeSearchResponse)
+async def search_knowledge(
+    request: Request,
+    q: str = Query(..., min_length=1, description="What does Symbiot support for X?"),
+    top_k: int = Query(default=5, ge=1, le=20),
+) -> KnowledgeSearchResponse:
+    """Self-serve lookup against the trusted manuals for a sales rep on a live
+    call - lexical + semantic retrieval only, the same retrieval step the
+    compliance pipeline already pays for during classification, exposed
+    standalone. No LLM call, no generation, no new tokens."""
+    state_app = request.app.state
+    hits = hybrid_search(
+        state_app.conn,
+        state_app.embedder,
+        q,
+        top_k=top_k,
+        trust_namespaces=_SEARCH_NAMESPACES,
+    )
+    return KnowledgeSearchResponse(
+        query=q,
+        results=[
+            SearchResultResponse(
+                source_file=hit.source_file,
+                page_number=hit.page_number,
+                section=hit.section_heading,
+                excerpt=hit.chunk_text[:400],
+                score=hit.score,
+                trust_namespace=hit.trust_namespace,
+            )
+            for hit in hits
+        ],
     )
 
 

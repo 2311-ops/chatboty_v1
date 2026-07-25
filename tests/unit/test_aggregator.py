@@ -6,6 +6,7 @@ from app.agent.schemas import AtomicAssessment, AtomicClaim, CustomerRequirement
 from app.compliance.aggregator import (
     aggregate_confidence,
     aggregate_status,
+    build_requirement_assessment,
     collect_evidence,
     synthesize_comment,
 )
@@ -97,3 +98,81 @@ class TestSynthesizeComment:
         assert "Outage notification" in comment
         assert "Evidence:" in comment
         llm.with_structured_output.assert_not_called()
+
+
+class TestBuildRequirementAssessment:
+    def test_propagates_requirement_category(self):
+        requirement = CustomerRequirement(
+            requirement_id="r1",
+            sequence_number=1,
+            original_text="Shall comply with IEC 62053.",
+            normalized_text="Shall comply with IEC 62053.",
+            source_file="rfp.pdf",
+            requirement_category="certification",
+        )
+        assessment = build_requirement_assessment(
+            requirement,
+            [_assessment("a", "NO")],
+            comment="This capability is not documented in the currently approved Symbiot sources.",
+            prompt_version="v1",
+            knowledge_manifest_version="m1",
+        )
+        assert assessment.requirement_category == "certification"
+
+    def test_appends_out_of_scope_note_for_non_yes_hardware_certification(self):
+        requirement = CustomerRequirement(
+            requirement_id="r1",
+            sequence_number=1,
+            original_text="Casing shall be flame retardant nylon.",
+            normalized_text="Casing shall be flame retardant nylon.",
+            source_file="rfp.pdf",
+            requirement_category="hardware",
+        )
+        base_comment = "This capability is not documented in the currently approved Symbiot sources."
+        assessment = build_requirement_assessment(
+            requirement,
+            [_assessment("a", "NO")],
+            comment=base_comment,
+            prompt_version="v1",
+            knowledge_manifest_version="m1",
+        )
+        assert assessment.customer_comment.startswith(base_comment)
+        assert "outside the scope of a software platform" in assessment.customer_comment
+
+    def test_no_note_appended_for_software_category(self):
+        requirement = CustomerRequirement(
+            requirement_id="r1",
+            sequence_number=1,
+            original_text="Provide role-based access control.",
+            normalized_text="Provide role-based access control.",
+            source_file="rfp.pdf",
+            requirement_category="software",
+        )
+        base_comment = "This capability is not documented in the currently approved Symbiot sources."
+        assessment = build_requirement_assessment(
+            requirement,
+            [_assessment("a", "NO")],
+            comment=base_comment,
+            prompt_version="v1",
+            knowledge_manifest_version="m1",
+        )
+        assert assessment.customer_comment == base_comment
+
+    def test_no_note_appended_when_status_is_yes(self):
+        requirement = CustomerRequirement(
+            requirement_id="r1",
+            sequence_number=1,
+            original_text="Shall comply with IEC 62053.",
+            normalized_text="Shall comply with IEC 62053.",
+            source_file="rfp.pdf",
+            requirement_category="certification",
+        )
+        base_comment = "Symbiot supports this requirement based on the evidence reviewed."
+        assessment = build_requirement_assessment(
+            requirement,
+            [_assessment("a", "YES")],
+            comment=base_comment,
+            prompt_version="v1",
+            knowledge_manifest_version="m1",
+        )
+        assert assessment.customer_comment == base_comment

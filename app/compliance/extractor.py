@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.agent.schemas import CustomerRequirement
+from app.compliance.scope_classifier import classify_requirement_scope
 from app.ingestion.docx_parser import parse_docx
 from app.ingestion.pdf_parser import page_text_without_boilerplate, parse_pdf
 from app.ingestion.xlsx_parser import parse_compliance_template_rows, parse_generic_xlsx
@@ -57,6 +58,24 @@ _TOP_LEVEL_ALLCAPS_RE = re.compile(r"^\d+\.\s+[A-Z][A-Z0-9 ,/&\-]{4,79}$")
 # at least one dot (depth >= 2) so this never matches a bare top-level number
 # or an isolated digit that happens to appear in table/spec content.
 _BARE_CLAUSE_NUMBER_RE = re.compile(r"^(\d+\.\d+(?:\.\d+){0,2})\.?$")
+# A clause at ANY depth ("2", "3.2", "5.4" - not just top-level "2") whose
+# flushed text is this short, AND whose flush was triggered by a strictly
+# DEEPER child clause starting immediately after it, never accumulated any
+# body content of its own - it's a bare container title that exists only to
+# introduce its numbered children ("2. Scope of the work" before "2.1...",
+# "5.1. Hosting, Database, and Infrastructure" before "5.1.1..."), not a
+# testable requirement. This must check depth generically, not just
+# top-level: the exact same bare-container pattern recurs at every nesting
+# level in real tenders, and restricting it to depth 1 previously left
+# depth-2+ containers like "5.4. Functional Application Requirements" in the
+# output, which the classifier then answered against generic/irrelevant
+# evidence (see the "GENERAL TECHNICAL REQUIREMENTS" spurious-YES case).
+# Genuine short LEAF clauses (no children following) are unaffected since
+# they're never followed by a deeper clause. Genuine clauses with real
+# content merged onto the same source line (e.g. "6. WARRANTY The successful
+# bidder shall warrant...") run far longer than this and are kept regardless
+# of what follows.
+_BARE_CONTAINER_HEADING_MAX_CHARS = 60
 
 _DEFAULT_SECTION_START_HINTS = ("SYSTEM REQUIREMENTS", "TECHNICAL SPECIFICATION")
 _DEFAULT_SECTION_END_HINTS = (
@@ -122,6 +141,7 @@ def _make_requirement(
         source_page=source_page,
         source_sheet=source_sheet,
         source_cell=source_cell,
+        requirement_category=classify_requirement_scope(original_text),
         atomic_claims=[],
     )
 
@@ -148,20 +168,29 @@ def _extract_from_lines(
     pending_number: str | None = None
     sequence = 0
 
-    def flush():
+    def flush(next_clause_depth: int | None = None):
         nonlocal current_lines, current_number, current_page, current_parent, sequence
         if current_lines:
-            sequence += 1
-            requirements.append(
-                _make_requirement(
-                    sequence_number=sequence,
-                    section_number=current_number,
-                    parent_section=current_parent,
-                    text_lines=current_lines,
-                    source_file=source_file,
-                    source_page=current_page,
-                )
+            candidate = _make_requirement(
+                sequence_number=sequence + 1,
+                section_number=current_number,
+                parent_section=current_parent,
+                text_lines=current_lines,
+                source_file=source_file,
+                source_page=current_page,
             )
+            followed_by_child_clause = (
+                current_number is not None
+                and next_clause_depth is not None
+                and next_clause_depth > _clause_depth(current_number)
+            )
+            is_bare_container_heading = (
+                followed_by_child_clause
+                and len(candidate.normalized_text) <= _BARE_CONTAINER_HEADING_MAX_CHARS
+            )
+            if not is_bare_container_heading:
+                sequence += 1
+                requirements.append(candidate)
         current_lines = []
         current_number = None
         current_page = None
@@ -179,7 +208,7 @@ def _extract_from_lines(
             # Previous line was a bare clause number (e.g. "2.1.") whose
             # heading text the source document rendered on this next line.
             merged = f"{pending_number}. {line}"
-            flush()
+            flush(next_clause_depth=_clause_depth(pending_number))
             current_number = pending_number
             depth = _clause_depth(current_number)
             current_parent = stack.parent_for(depth)
@@ -196,7 +225,7 @@ def _extract_from_lines(
 
         match = _CLAUSE_RE.match(line)
         if match:
-            flush()
+            flush(next_clause_depth=_clause_depth(match.group(1)))
             current_number = match.group(1)
             depth = _clause_depth(current_number)
             current_parent = stack.parent_for(depth)
@@ -269,6 +298,7 @@ def extract_from_xlsx(path: str, source_filename: str) -> tuple[list[CustomerReq
                 source_page=None,
                 source_sheet=row.sheet_name,
                 source_cell=f"A{row.first_row}:B{row.last_row}",
+                requirement_category=classify_requirement_scope(row.combined_text),
                 atomic_claims=[],
             )
             for row in template_rows
@@ -287,6 +317,7 @@ def extract_from_xlsx(path: str, source_filename: str) -> tuple[list[CustomerReq
                 source_page=None,
                 source_sheet=r.sheet_name,
                 source_cell=r.cell,
+                requirement_category=classify_requirement_scope(r.text),
                 atomic_claims=[],
             )
             for r in parsed.requirements

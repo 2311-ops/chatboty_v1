@@ -338,22 +338,26 @@
     font-size: 0.88rem;
   }
 
+  /* Secondary, not primary-filled: "Generate compliance report" is the one
+     strong call to action on this form - the file picker must not compete
+     with it for visual weight. */
   input[type="file"]::file-selector-button {
     min-height: 38px;
     margin-right: 12px;
     padding: 8px 12px;
-    border: 1px solid var(--primary);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
-    color: #fff;
-    background: var(--primary);
+    color: var(--ink);
+    background: var(--surface);
     cursor: pointer;
     font-weight: 600;
-    transition: background 160ms ease, border-color 160ms ease;
+    transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
   }
 
   input[type="file"]::file-selector-button:hover {
-    border-color: var(--primary-strong);
-    background: var(--primary-strong);
+    border-color: var(--primary);
+    color: var(--primary-strong);
+    background: var(--primary-soft);
   }
 
   .button-row {
@@ -485,6 +489,7 @@
   .result-panel,
   .summary-panel {
     display: none;
+    grid-column: 1 / -1;
     margin-top: 16px;
     opacity: 0;
     transform: translateY(4px);
@@ -494,10 +499,6 @@
   .result-panel.is-visible,
   .summary-panel.is-visible {
     display: block;
-  }
-
-  .result-panel.is-visible,
-  .summary-panel.is-visible {
     opacity: 1;
     transform: translateY(0);
   }
@@ -742,6 +743,45 @@
     background: var(--success-bg);
   }
 
+  /* Shared row component for both the review queue and knowledge-search
+     results - same visual pattern (label + meta on one line, body text
+     below), so it is defined once instead of twice. */
+  .record-list {
+    display: grid;
+    gap: 10px;
+  }
+
+  .record-card {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface-2);
+  }
+
+  .record-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .record-card-head strong {
+    font-size: 0.88rem;
+  }
+
+  .record-card-meta {
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-family: var(--font-mono);
+  }
+
+  .record-card-body {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.88rem;
+  }
+
   .sr-only {
     position: absolute;
     width: 1px;
@@ -964,6 +1004,30 @@
           </ul>
         </div>
       </section>
+
+      <section class="panel" aria-labelledby="knowledge-search-title">
+        <div class="panel-header">
+          <div>
+            <h2 id="knowledge-search-title" class="panel-title">Ask the knowledge base</h2>
+            <p class="panel-copy">Search trusted manuals directly on a live call - no report, no LLM call.</p>
+          </div>
+        </div>
+        <div class="panel-body">
+          <form id="knowledge-search-form" novalidate>
+            <div class="field full">
+              <label for="knowledge-search-input">What does Symbiot support for...?</label>
+              <input id="knowledge-search-input" type="text" autocomplete="off" placeholder="e.g. NB-IoT communication" />
+            </div>
+            <div class="button-row">
+              <button id="knowledge-search-button" class="btn btn-secondary" type="submit">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+                Search
+              </button>
+            </div>
+          </form>
+          <div id="knowledge-search-results" class="record-list" aria-live="polite"></div>
+        </div>
+      </section>
     </aside>
 
     <section id="result" class="panel result-panel" aria-labelledby="result-title" aria-live="polite">
@@ -976,6 +1040,7 @@
       <div class="panel-body">
         <div id="loading-bar" class="loading-bar" role="progressbar" aria-label="Generating report"></div>
         <div id="result-content"></div>
+        <div id="review-queue-content"></div>
       </div>
     </section>
 
@@ -1158,7 +1223,7 @@ async function summarizeJob(button, language) {
 }
 
 function renderReport(body) {
-  const counts = body.summary_counts || { yes: 0, partially: 0, no: 0 };
+  const counts = body.summary_counts || { yes: 0, partially: 0, no: 0, out_of_scope_count: 0 };
   const actions = [];
   if (body.pdf_download_url) {
     actions.push(`<a class="button-link" href="${escapeHtml(body.pdf_download_url)}">${icon("download")} Download PDF</a>`);
@@ -1177,6 +1242,15 @@ function renderReport(body) {
       <div class="metric partial"><span>PARTIALLY</span><strong>${escapeHtml(counts.partially)}</strong></div>
       <div class="metric no"><span>NO</span><strong>${escapeHtml(counts.no)}</strong></div>
     </div>
+    ${counts.out_of_scope_count ? `
+      <div class="alert">
+        <strong>${escapeHtml(counts.out_of_scope_count)}</strong> of these rows ask for hardware manufacturing or
+        third-party certification, outside a software platform's scope. Software-scope compliance (excluding those
+        rows): <strong>${escapeHtml(counts.software_scope_yes)}</strong> YES,
+        <strong>${escapeHtml(counts.software_scope_partially)}</strong> PARTIALLY,
+        <strong>${escapeHtml(counts.software_scope_no)}</strong> NO.
+      </div>
+    ` : ""}
     <div class="job-meta">
       <div><strong>Job:</strong> ${escapeHtml(body.job_id)}</div>
       <div><strong>Status:</strong> ${escapeHtml(body.job_status)}</div>
@@ -1185,6 +1259,57 @@ function renderReport(body) {
     ${body.extraction_warning ? `<div class="alert warn">${escapeHtml(body.extraction_warning)}</div>` : ""}
     ${body.error_message ? `<div class="alert error">${escapeHtml(body.error_message)}</div>` : ""}
   `;
+}
+
+function renderReviewQueue(items) {
+  if (!items || !items.length) {
+    return "";
+  }
+  const statusClass = { YES: "ok", PARTIALLY: "warn", NO: "fail" };
+  const top = items.slice(0, 8);
+  return `
+    <section class="summary-section">
+      <h3>Priority review queue (lowest confidence first)</h3>
+      <div class="record-list">
+        ${top.map((item) => `
+          <div class="record-card">
+            <div class="record-card-head">
+              <span class="badge ${statusClass[item.final_status] || "warn"}">${escapeHtml(item.final_status)}</span>
+              ${item.requirement_category !== "software" ? `<span class="badge warn">${escapeHtml(item.requirement_category)}</span>` : ""}
+              <span class="record-card-meta">${Math.round(item.confidence * 100)}% confidence</span>
+            </div>
+            <p class="record-card-body">${escapeHtml(item.original_text.length > 160 ? `${item.original_text.slice(0, 160)}…` : item.original_text)}</p>
+          </div>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+async function loadReviewQueue(jobId) {
+  const container = document.getElementById("review-queue-content");
+  try {
+    const response = await fetch(`/api/v1/compliance/${jobId}/review-queue`);
+    const body = await response.json();
+    container.innerHTML = response.ok ? renderReviewQueue(body.items) : "";
+  } catch {
+    container.innerHTML = "";
+  }
+}
+
+function renderKnowledgeResults(body) {
+  if (!body.results || !body.results.length) {
+    return `<div class="alert">No matching evidence found for "${escapeHtml(body.query)}".</div>`;
+  }
+  return body.results.map((r) => `
+    <div class="record-card">
+      <div class="record-card-head">
+        <strong>${escapeHtml(r.source_file)}</strong>
+        <span class="record-card-meta">${r.page_number ? `p. ${escapeHtml(r.page_number)}` : ""}${r.section ? ` &middot; ${escapeHtml(r.section)}` : ""}</span>
+      </div>
+      <p class="record-card-body">${escapeHtml(r.excerpt)}</p>
+    </div>
+  `).join("");
 }
 
 function validateForm() {
@@ -1249,6 +1374,7 @@ form.addEventListener("submit", async (event) => {
   lastJobId = null;
   summaryPanel.classList.remove("is-visible");
   summaryContent.textContent = "";
+  document.getElementById("review-queue-content").innerHTML = "";
   generateButton.disabled = true;
   generateButton.innerHTML = `${icon("download")} Generating`;
   setSteps("analyze");
@@ -1268,6 +1394,9 @@ form.addEventListener("submit", async (event) => {
     document.querySelectorAll(".summary-action").forEach((summaryButton) => {
       summaryButton.addEventListener("click", () => summarizeJob(summaryButton, summaryButton.dataset.language || "en"));
     });
+    if (body.job_status === "completed") {
+      loadReviewQueue(lastJobId);
+    }
   } catch (err) {
     setSteps("upload");
     showAlert(`Request failed: ${err}`, "error");
@@ -1275,6 +1404,35 @@ form.addEventListener("submit", async (event) => {
     generateButton.disabled = false;
     generateButton.innerHTML = `${icon("download")} Generate compliance report`;
     loadingBar.classList.remove("is-visible");
+  }
+});
+
+const knowledgeSearchForm = document.getElementById("knowledge-search-form");
+const knowledgeSearchInput = document.getElementById("knowledge-search-input");
+const knowledgeSearchButton = document.getElementById("knowledge-search-button");
+const knowledgeSearchResults = document.getElementById("knowledge-search-results");
+
+knowledgeSearchForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const q = knowledgeSearchInput.value.trim();
+  if (!q) {
+    knowledgeSearchInput.focus();
+    return;
+  }
+  knowledgeSearchButton.disabled = true;
+  knowledgeSearchResults.innerHTML = '<div class="alert">Searching trusted manuals.</div>';
+  try {
+    const response = await fetch(`/api/v1/knowledge/search?q=${encodeURIComponent(q)}`);
+    const body = await response.json();
+    if (!response.ok) {
+      knowledgeSearchResults.innerHTML = `<div class="alert error">${escapeHtml(body.detail || JSON.stringify(body))}</div>`;
+      return;
+    }
+    knowledgeSearchResults.innerHTML = renderKnowledgeResults(body);
+  } catch (err) {
+    knowledgeSearchResults.innerHTML = `<div class="alert error">${escapeHtml(err)}</div>`;
+  } finally {
+    knowledgeSearchButton.disabled = false;
   }
 });
 

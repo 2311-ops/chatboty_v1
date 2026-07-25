@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 
 from fastembed import TextEmbedding
 
+from app.agent.schemas import TrustNamespace
 from app.ingestion.capability_facts import (
     delete_facts_for_source,
     extract_facts_from_chunks,
@@ -65,6 +66,27 @@ def reindex_manuals(conn: sqlite3.Connection, embedder: TextEmbedding, manifest:
             report.files_failed += 1
             report.failed_files.append(entry.canonical_filename)
 
+    for entry in manifest.background:
+        if entry.ingestion_status != "found" or not entry.absolute_path:
+            # Optional docs are never required - silently skip rather than
+            # counting toward files_failed, which gates nothing here but
+            # would misleadingly read like a broken trusted source.
+            continue
+
+        report.files_seen += 1
+        existing_hash = get_document_hash_for_source(conn, entry.canonical_filename)
+        if existing_hash == entry.sha256:
+            report.files_unchanged += 1
+            continue
+
+        try:
+            _reindex_one(conn, embedder, entry, report)
+            report.files_reindexed += 1
+        except Exception:
+            logger.exception("Failed to index optional background doc %s", entry.canonical_filename)
+            report.files_failed += 1
+            report.failed_files.append(entry.canonical_filename)
+
     return report
 
 
@@ -84,6 +106,7 @@ def _reindex_one(conn: sqlite3.Connection, embedder: TextEmbedding, entry, repor
         source_version=entry.document_version,
         source_date=entry.document_date,
         document_hash=entry.sha256,
+        trust_namespace=TrustNamespace(entry.trust_namespace),
     )
     if not records:
         logger.warning("%s produced zero chunks after parsing", entry.canonical_filename)

@@ -20,6 +20,11 @@ class TrustNamespace(StrEnum):
     APPROVED_COMPANY_COMMITMENTS = "approved_company_commitments"
     CUSTOMER_JOB_DOCUMENTS = "customer_job_documents"
     PRIOR_ASSESSMENT_EXAMPLES = "prior_assessment_examples"
+    # Secondary/marketing-sourced company context (e.g. public product-portfolio
+    # research) - retrievable so the model understands the vendor's broader
+    # business, but never sufficient on its own to support a YES verdict; see
+    # the require_evidence_for_yes check in app/compliance/classifier.py.
+    COMPANY_BACKGROUND = "company_background"
 
 
 class VerificationStatus(StrEnum):
@@ -117,7 +122,11 @@ class CustomerRequirement(BaseModel):
     source_page: int | None = None
     source_sheet: str | None = None
     source_cell: str | None = None
-    requirement_type: str = "technical"
+    # "software" | "hardware" | "certification" - set deterministically by
+    # app.compliance.scope_classifier at extraction time. Distinguishes a
+    # gap the product could plausibly document from a hardware-manufacturing
+    # or third-party-certification claim outside a software vendor's scope.
+    requirement_category: str = "software"
     mandatory: bool = True
     atomic_claims: list[AtomicClaim] = Field(default_factory=list)
 
@@ -149,6 +158,7 @@ class RequirementAssessment(BaseModel):
     original_text: str
     final_status: ComplianceStatus
     customer_comment: str
+    requirement_category: str = "software"
     atomic_assessments: list[AtomicAssessment] = Field(default_factory=list)
     evidence: list[EvidenceReference] = Field(default_factory=list)
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -197,6 +207,14 @@ class SummaryCounts(BaseModel):
     yes: int = 0
     partially: int = 0
     no: int = 0
+    # Hardware/certification requirements are still classified honestly above
+    # (a gap is still a gap) - these fields let the report also present a
+    # software-scope rate that excludes claims a software vendor was never
+    # going to satisfy through product documentation alone.
+    out_of_scope_count: int = 0
+    software_scope_yes: int = 0
+    software_scope_partially: int = 0
+    software_scope_no: int = 0
 
 
 class ComplianceJob(BaseModel):

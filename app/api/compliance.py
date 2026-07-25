@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from app.agent.graph import ALLOWED_UPLOAD_EXTENSIONS, build_initial_state, build_job_record
-from app.agent.schemas import JobStatus
+from app.agent.schemas import JobStatus, SummaryCounts
 from app.compliance.summarizer import (
     ComplianceReportSummary,
     normalize_summary_language,
@@ -30,6 +30,10 @@ class SummaryCountsResponse(BaseModel):
     yes: int
     partially: int
     no: int
+    out_of_scope_count: int
+    software_scope_yes: int
+    software_scope_partially: int
+    software_scope_no: int
 
 
 class GenerateResponse(BaseModel):
@@ -61,6 +65,20 @@ class ComplianceSummaryResponse(BaseModel):
     language: str
     summary_counts: SummaryCountsResponse
     summary: ComplianceReportSummary
+
+
+class ReviewQueueItem(BaseModel):
+    requirement_id: str
+    original_text: str
+    final_status: str
+    confidence: float
+    customer_comment: str
+    requirement_category: str
+
+
+class ReviewQueueResponse(BaseModel):
+    job_id: str
+    items: list[ReviewQueueItem]
 
 
 def _validate_job_id(job_id: str) -> None:
@@ -159,7 +177,7 @@ async def generate_compliance_report(
         job_id=job_id,
         job_status=result.get("status", "unknown"),
         summary_counts=SummaryCountsResponse(
-            **(summary.model_dump() if summary else {"total_requirements": 0, "yes": 0, "partially": 0, "no": 0})
+            **(summary.model_dump() if summary else SummaryCounts().model_dump())
         ),
         pdf_download_url=f"/api/v1/compliance/{job_id}/pdf" if result.get("output_pdf") else None,
         xlsx_download_url=f"/api/v1/compliance/{job_id}/xlsx" if result.get("output_xlsx") else None,
@@ -184,6 +202,35 @@ async def get_job_status(request: Request, job_id: str) -> JobStatusResponse:
         output_xlsx_available=bool(job.output_xlsx and Path(job.output_xlsx).is_file()),
         output_pdf_available=bool(job.output_pdf and Path(job.output_pdf).is_file()),
         error_message=job.error_message,
+    )
+
+
+@router.get("/{job_id}/review-queue", response_model=ReviewQueueResponse)
+async def get_review_queue(request: Request, job_id: str) -> ReviewQueueResponse:
+    """Rows sorted lowest-confidence-first, so a sales reviewer can prioritize
+    the assessments the model itself is least sure about instead of reading
+    every row top to bottom. Pure sort over already-stored assessments - no
+    LLM call, no new tokens."""
+    _validate_job_id(job_id)
+    job = jobs_repo.get_job(request.app.state.conn, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    assessments = jobs_repo.get_requirement_assessment_models(request.app.state.conn, job_id)
+    ordered = sorted(assessments, key=lambda a: a.confidence)
+    return ReviewQueueResponse(
+        job_id=job_id,
+        items=[
+            ReviewQueueItem(
+                requirement_id=a.requirement_id,
+                original_text=a.original_text,
+                final_status=a.final_status,
+                confidence=a.confidence,
+                customer_comment=a.customer_comment,
+                requirement_category=a.requirement_category,
+            )
+            for a in ordered
+        ],
     )
 
 

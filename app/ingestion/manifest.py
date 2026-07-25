@@ -38,6 +38,12 @@ REQUIRED_MANUALS: tuple[str, ...] = (
 REQUIRED_TEMPLATE = "Ethiopia tender.xlsx"
 REQUIRED_REFERENCE_INPUT = "3. REQUEST FOR PROPOSAL FOR Electriacl consumtion.pdf"
 
+# Supplementary vendor/company context (e.g. public portfolio research), not
+# manufacturer manuals. Indexed under TrustNamespace.COMPANY_BACKGROUND for
+# retrieval when present, but - unlike REQUIRED_MANUALS - never added to
+# missing_files: their absence must never block knowledge_ready.
+OPTIONAL_BACKGROUND_DOCS: tuple[str, ...] = ("Iskraemeco_Company_Portfolio.pdf",)
+
 # Fallback search roots, in addition to the configured private_assets subfolders,
 # per the specification's file-discovery requirement.
 _FALLBACK_SEARCH_ROOTS = (
@@ -72,6 +78,7 @@ class ManifestEntry:
 @dataclass
 class ManifestResult:
     manuals: list[ManifestEntry] = field(default_factory=list)
+    background: list[ManifestEntry] = field(default_factory=list)
     template: ManifestEntry | None = None
     reference_input: ManifestEntry | None = None
     missing_files: list[str] = field(default_factory=list)
@@ -210,6 +217,12 @@ def build_manifest(settings: Settings) -> ManifestResult:
             result.missing_files.append(name)
             logger.warning("Missing trusted manual: %s", name)
 
+    for name in OPTIONAL_BACKGROUND_DOCS:
+        entry = _build_entry(name, settings.knowledge_dir, TrustNamespace.COMPANY_BACKGROUND)
+        result.background.append(entry)
+        if entry.ingestion_status != "found":
+            logger.info("Optional background doc not found (not required): %s", name)
+
     result.template = _build_entry(REQUIRED_TEMPLATE, settings.template_path.parent, "template")
     if result.template.ingestion_status != "found":
         result.missing_files.append(REQUIRED_TEMPLATE)
@@ -225,7 +238,7 @@ def build_manifest(settings: Settings) -> ManifestResult:
 
 
 def persist_manifest(conn: sqlite3.Connection, result: ManifestResult) -> None:
-    rows = list(result.manuals)
+    rows = list(result.manuals) + list(result.background)
     if result.template:
         rows.append(result.template)
     if result.reference_input:

@@ -110,6 +110,119 @@ class TestExtractFromPdf:
         assert coverage.start_boundary_found is True
 
 
+class TestBareContainerHeadingFilter:
+    """A clause line that never accumulates any body of its own before a
+    strictly deeper child clause starts right after it is a container title,
+    not a testable requirement (e.g. "2. Scope of the work" before "2.1...",
+    or "5.1. Hosting, Database, and Infrastructure" before "5.1.1..."). This
+    must fire at every nesting depth, not just top-level - see the sequence
+    from app/compliance/extractor.py's regression against the real Bole
+    Airport RFP, where a depth-1-only version of this filter missed
+    depth-2+ containers like "5.4. Functional Application Requirements"."""
+
+    def test_drops_bare_top_level_heading_before_child_clauses(self, tmp_path):
+        pdf_path = tmp_path / "rfp7.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "2. Scope of the work",
+                "2.1. Project Overview covers the design and installation.",
+                "2.2. Principal Activities are listed below.",
+                "PRICE SCHEDULE",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp7.pdf")
+        assert [r.section_number for r in requirements] == ["2.1", "2.2"]
+
+    def test_drops_bare_subsection_heading_before_deeper_child_clauses(self, tmp_path):
+        pdf_path = tmp_path / "rfp8.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "5.1. Hosting, Database, and Infrastructure",
+                "5.1.1. Data sovereignty must be maintained at all times.",
+                "5.1.2. The database platform must be enterprise-grade.",
+                "PRICE SCHEDULE",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp8.pdf")
+        assert [r.section_number for r in requirements] == ["5.1.1", "5.1.2"]
+
+    def test_keeps_short_leaf_clause_with_no_children(self, tmp_path):
+        """A short clause is only dropped when a deeper clause immediately
+        follows it - a genuinely short, standalone (childless) requirement
+        must survive so the filter cannot be mistaken for a blanket length cut."""
+        pdf_path = tmp_path / "rfp9.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "5. All supplied meters shall be new.",
+                "6. Warranty terms apply as stated below.",
+                "PRICE SCHEDULE",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp9.pdf")
+        assert [r.section_number for r in requirements] == ["5", "6"]
+
+    def test_keeps_long_top_level_clause_even_when_followed_by_a_child(self, tmp_path):
+        """Mirrors the real RFP's '5. MONITORING...' -> '5.1. Hosting...'
+        transition: the parent has real merged content and must survive even
+        though a child immediately follows it; the short child container
+        heading is still dropped."""
+        pdf_path = tmp_path / "rfp10.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "5. MONITORING AND DATA MANAGEMENT SYSTEM The system shall provide a "
+                "Web-Hosted, unified platform to collect, store, visualize, and analyze "
+                "real-time electricity and water usage.",
+                "5.1. Hosting, Database, and Infrastructure",
+                "5.1.1. Data sovereignty must be maintained at all times.",
+                "PRICE SCHEDULE",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp10.pdf")
+        assert [r.section_number for r in requirements] == ["5", "5.1.1"]
+        assert "MONITORING AND DATA MANAGEMENT SYSTEM" in requirements[0].original_text
+
+    def test_keeps_bare_looking_heading_at_end_of_document(self, tmp_path):
+        """No clause follows the last line in the document, so there is no
+        signal that it was a container for children it never got to
+        introduce - it must not be dropped just for being short."""
+        pdf_path = tmp_path / "rfp11.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "3.1. A real requirement.",
+                "4. Closing Remarks",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp11.pdf")
+        assert [r.section_number for r in requirements] == ["3.1", "4"]
+
+    def test_sequence_numbers_stay_contiguous_after_dropping_containers(self, tmp_path):
+        pdf_path = tmp_path / "rfp12.pdf"
+        _write_pdf(
+            pdf_path,
+            [
+                "3. SYSTEM REQUIREMENTS",
+                "2. Scope of the work",
+                "2.1. First real requirement.",
+                "5.1. Hosting, Database, and Infrastructure",
+                "5.1.1. Second real requirement.",
+                "2.2. Third real requirement.",
+                "PRICE SCHEDULE",
+            ],
+        )
+        requirements, _coverage = extract_from_pdf(str(pdf_path), "rfp12.pdf")
+        assert [r.sequence_number for r in requirements] == [1, 2, 3]
+
+
 class TestExtractFromXlsxTemplate:
     @_requires_template
     def test_extracts_requirements_from_real_template(self):

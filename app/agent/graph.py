@@ -57,6 +57,9 @@ _RETRIEVAL_NAMESPACES = [
     TrustNamespace.TRUSTED_PRODUCT_KNOWLEDGE.value,
     TrustNamespace.APPROVED_COMPANY_COMMITMENTS.value,
     TrustNamespace.PRIOR_ASSESSMENT_EXAMPLES.value,
+    # Retrieved for general vendor-context understanding, but classify_claim()
+    # never lets this namespace alone support a YES - see require_evidence_for_yes.
+    TrustNamespace.COMPANY_BACKGROUND.value,
 ]
 
 _KNOWLEDGE_UNAVAILABLE_COMMENT = (

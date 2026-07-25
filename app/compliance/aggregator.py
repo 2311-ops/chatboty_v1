@@ -27,6 +27,19 @@ logger = logging.getLogger(__name__)
 _MIN_COMMENT_WORDS = 40
 _MAX_COMMENT_WORDS = 140
 
+_OUT_OF_SCOPE_NOTE = {
+    "hardware": (
+        " Note: this is a hardware manufacturing/physical-component requirement, "
+        "outside the scope of a software platform vendor - verify with a hardware "
+        "or systems-integration partner rather than treating this as a Symbiot gap."
+    ),
+    "certification": (
+        " Note: this asks for formal third-party certification, which is a "
+        "compliance-audit question rather than a product-feature question - "
+        "verify directly with the certifying body or a compliance partner."
+    ),
+}
+
 
 def aggregate_status(assessments: list[AtomicAssessment], claims: list[AtomicClaim]) -> ComplianceStatus:
     """YES only if every mandatory claim is YES; NO only if no mandatory claim
@@ -160,11 +173,16 @@ def build_requirement_assessment(
     final_status = aggregate_status(assessments, requirement.atomic_claims)
     evidence = collect_evidence(assessments)
     confidence = aggregate_confidence(assessments)
+    if final_status != "YES":
+        note = _OUT_OF_SCOPE_NOTE.get(requirement.requirement_category)
+        if note:
+            comment = comment + note
     return RequirementAssessment(
         requirement_id=requirement.requirement_id,
         original_text=requirement.original_text,
         final_status=final_status,
         customer_comment=comment,
+        requirement_category=requirement.requirement_category,
         atomic_assessments=assessments,
         evidence=evidence,
         confidence=confidence,

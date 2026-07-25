@@ -13,6 +13,7 @@ from app.agent.schemas import (
     AtomicClaim,
     ClaimClassification,
     EvidenceReference,
+    TrustNamespace,
 )
 from app.llm.rate_limit import invoke_with_quota_pacing
 from app.llm.structured import with_structured_output
@@ -149,14 +150,28 @@ def classify_claim(
     evidence_indexes = _coerce_evidence_indexes(classification.evidence_indexes, len(evidence))
     cited_evidence = [evidence[i] for i in evidence_indexes]
 
-    # Deterministic safety net: never allow YES to leave this function with no evidence.
+    # Deterministic safety net: never allow YES to leave this function with no evidence,
+    # and never let secondary/marketing-sourced company background (retrieved for
+    # general vendor context, not verified manufacturer documentation) be the sole
+    # support for an affirmative claim.
     status = classification.status
-    if status == "YES" and require_evidence_for_yes and not cited_evidence:
-        status = "PARTIALLY"
-        classification.missing_elements = _coerce_string_list(classification.missing_elements)
-        classification.missing_elements.append(
-            "Downgraded from YES: no cited evidence accompanied the affirmative classification."
-        )
+    if status == "YES" and require_evidence_for_yes:
+        authoritative_evidence = [
+            e for e in cited_evidence if e.trust_namespace != TrustNamespace.COMPANY_BACKGROUND
+        ]
+        if not cited_evidence:
+            status = "PARTIALLY"
+            classification.missing_elements = _coerce_string_list(classification.missing_elements)
+            classification.missing_elements.append(
+                "Downgraded from YES: no cited evidence accompanied the affirmative classification."
+            )
+        elif not authoritative_evidence:
+            status = "PARTIALLY"
+            classification.missing_elements = _coerce_string_list(classification.missing_elements)
+            classification.missing_elements.append(
+                "Downgraded from YES: only supplementary company-background evidence was cited, "
+                "not an official trusted manual."
+            )
 
     return AtomicAssessment(
         claim_id=claim.claim_id,
